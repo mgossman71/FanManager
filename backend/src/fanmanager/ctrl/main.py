@@ -28,6 +28,7 @@ from fanmanager.ctrl.channels import (
 )
 from fanmanager.ctrl.curve_engine import CurveEngine
 from fanmanager.ctrl.identification import IdentificationManager
+from fanmanager.ctrl.insights import collect_insights
 from fanmanager.ctrl.safety import SafetyEngine
 from fanmanager.hal.base import HardwareBackend
 from fanmanager.ipc.protocol import (
@@ -36,7 +37,7 @@ from fanmanager.ipc.protocol import (
     M_READ_RPM, M_READ_PWM, M_READ_PWM_ENABLE,
     M_READ_TEMP, M_READ_ALL_TEMPS, M_IDENTIFY_START, M_IDENTIFY_SWEEP,
     M_IDENTIFY_CONFIRM, M_IDENTIFY_CANCEL, M_EMERGENCY_ON, M_EMERGENCY_OFF,
-    M_STATUS, M_HEALTH, M_CHANNELS_APPLY, M_LIVE,
+    M_STATUS, M_HEALTH, M_CHANNELS_APPLY, M_LIVE, M_INSIGHTS,
 )
 from fanmanager.ipc.server import IpcServer
 
@@ -302,6 +303,8 @@ class ControlDaemon:
             return await self.apply_channels()
         if method == M_LIVE:
             return await self.live_status()
+        if method == M_INSIGHTS:
+            return await collect_insights(b)
         if method == M_IDENTIFY_START:
             return await self.identification.start(params)
         if method == M_IDENTIFY_SWEEP:

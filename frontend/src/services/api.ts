@@ -1,6 +1,6 @@
 import type {
   FanChannel, FanCurve, CoolingProfile, Controller,
-  TempSensor, SafetyStatus, ControlMode,
+  TempSensor, SafetyStatus, ControlMode, Insights,
 } from '../types';
 
 const BASE = '/api/v1';
@@ -49,6 +49,9 @@ export const api = {
 
   discover: () => request<Controller[]>('/hardware/controllers'),
   rescan: () => request<{ controllers: Controller[] }>('/hardware/rescan', json('POST')),
+  insights: () => request<Insights>('/hardware/insights'),
+  applySuggestedNames: () =>
+    request<{ renamed: { pwm_attr: string; name: string }[] }>('/hardware/insights/apply-names', json('POST')),
 
   fans: {
     sync: () => request<{ created: number; updated: number }>('/fans/sync', json('POST')),

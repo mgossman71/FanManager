@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, auth } from './services/api';
 import { useWebSocket } from './hooks/useWebSocket';
-import type { CoolingProfile, FanChannel, FanCurve, TempSensor } from './types';
+import type { CoolingProfile, FanChannel, FanCurve, Insights, TempSensor } from './types';
 import FanCard from './components/FanCard';
 import IdentifyWizard from './components/IdentifyWizard';
 import Login from './components/Login';
@@ -24,6 +24,7 @@ function Dashboard({ token }: { token: string }) {
   const [curves, setCurves] = useState<FanCurve[]>([]);
   const [profiles, setProfiles] = useState<CoolingProfile[]>([]);
   const [temps, setTemps] = useState<TempSensor[]>([]);
+  const [insights, setInsights] = useState<Insights | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [identifying, setIdentifying] = useState<FanChannel | null>(null);
@@ -34,6 +35,7 @@ function Dashboard({ token }: { token: string }) {
       const [f, c, p] = await Promise.all([api.fans.list(), api.curves.list(), api.profiles.list()]);
       setFans(f); setCurves(c); setProfiles(p);
       api.sensors.temperatures().then(setTemps).catch(() => {});
+      api.insights().then(setInsights).catch(() => {});
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -60,6 +62,10 @@ function Dashboard({ token }: { token: string }) {
   };
 
   const signOut = () => auth.clear();
+  const insightFor = (f: FanChannel) => insights?.controllers
+    .find(c => c.stable_id === f.controller_id)?.headers.find(h => h.pwm_attr === f.pwm_attr);
+  const nameable = (insights?.controllers ?? []).flatMap(c => c.headers)
+    .filter(h => !h.has_custom_name && (h.confidence === 'high' || h.confidence === 'medium')).length;
 
   return (
     <div className="min-h-screen bg-surface-0 text-gray-100">
@@ -129,9 +135,11 @@ function Dashboard({ token }: { token: string }) {
         {!loading && effectiveFans.length > 0 && (
           <section>
             <h2 className="text-lg font-semibold mb-3">Fan headers</h2>
+            {insights && <BoardStrip insights={insights} nameable={nameable} busy={busy}
+              onApply={() => act(api.applySuggestedNames)} />}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {effectiveFans.map(fan => (
-                <FanCard key={fan.id} fan={fan} curves={curves} onChanged={loadAll} onError={setError}
+                <FanCard key={fan.id} fan={fan} curves={curves} insight={insightFor(fan)} onChanged={loadAll} onError={setError}
                   onIdentify={setIdentifying}
                   locked={emergency ? 'Emergency cooling active — changes apply when it ends.'
                     : identKeys.has(`${fan.controller_id}/${fan.pwm_attr}`) ? 'Identification test running on this header.' : null} />
@@ -165,6 +173,41 @@ function Dashboard({ token }: { token: string }) {
       {identifying && (
         <IdentifyWizard fan={identifying} rpms={live?.rpms ?? []} sessions={live?.identification ?? []}
           onError={setError} onClose={() => { setIdentifying(null); loadAll(); }} />
+      )}
+    </div>
+  );
+}
+
+function BoardStrip({ insights, nameable, busy, onApply }:
+  { insights: Insights; nameable: number; busy: boolean; onApply: () => void }) {
+  const ctrl = insights.controllers[0];
+  const board = [insights.board.board_vendor?.replace(/ COMPUTER INC\.?/i, ''), insights.board.board_name]
+    .filter(Boolean).join(' ');
+  const tachOnly = ctrl?.tach_only ?? [];
+  return (
+    <div className="bg-surface-1 border border-surface-3 rounded-lg p-3 mb-4 text-xs space-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-semibold text-sm">{board || 'Unknown board'}</span>
+        {ctrl && <span className="text-gray-400">fan controller {ctrl.chip}</span>}
+        {nameable > 0 && (
+          <button disabled={busy} onClick={onApply}
+            className="ml-auto bg-accent hover:bg-accent-hover text-white px-3 py-1 rounded disabled:opacity-50">
+            Use suggested names ({nameable})
+          </button>
+        )}
+      </div>
+      <p className="text-gray-400">
+        {ctrl?.profile
+          ? <>Header names come from <b>{ctrl.profile.name}</b>{ctrl.profile.exact ? '' : ' — a close match, not verified for this exact board'}.
+            {' '}Roles are also checked against your BIOS fan settings and live RPM.</>
+          : <>No header map is known for this board; roles are inferred from BIOS fan settings and live RPM only.</>}
+        {' '}Use <b>Identify…</b> on a card to confirm physically.
+      </p>
+      {tachOnly.length > 0 && (
+        <p className="text-gray-500">
+          Speed-only inputs (no control): {tachOnly.map(t => `${t.attr} ${t.rpm ?? '--'} RPM`).join(', ')}
+          {' '}— usually CPU_OPT or a pump tach.
+        </p>
       )}
     </div>
   );

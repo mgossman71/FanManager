@@ -9,6 +9,7 @@ from fanmanager.hal.base import (
     ControllerCapabilities, ControllerInfo, FanInputInfo, HardwareBackend,
     PwmOutputInfo, PwmReading, RpmReading, TempReading, TempSensorInfo,
 )
+from fanmanager.hal.details import read_board, read_pwm_firmware
 from fanmanager.hal.hwmon.backend import _classify_temp, _read_attr
 
 
@@ -170,6 +171,18 @@ class SimulationBackend(HardwareBackend):
 
     async def write_pwm_enable(self, stable_id: str, attr: str, mode: int) -> None:
         self._overlay.setdefault(stable_id, {})[f"{attr}_enable"] = mode
+
+    async def read_pwm_details(self, stable_id: str, attr: str) -> dict:
+        path = self._get_path(stable_id)
+        m = re.match(r"^pwm(\d+)$", attr)
+        if path is None or not m:
+            return {}
+        return read_pwm_firmware(
+            lambda name: self._read_overlay_or_file(stable_id, path, name), int(m.group(1)))
+
+    async def read_board_info(self) -> dict:
+        """Fixtures may carry a dmi/ dir mirroring /sys/class/dmi/id."""
+        return read_board(lambda name: _read_attr(self._base / "dmi" / name))
 
     def set_value(self, stable_id: str, attr: str, value) -> None:
         """For tests: override any attribute (e.g. "temp1_input", "fan1_input").

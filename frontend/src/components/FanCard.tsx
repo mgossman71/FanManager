@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api } from '../services/api';
-import type { ControlMode, FanChannel, FanCurve } from '../types';
+import type { ControlMode, FanChannel, FanCurve, HeaderInsight } from '../types';
 import FanCardEdit from './FanCardEdit';
+import { InsightBadges, InsightDetails } from './HeaderInsight';
 
 interface Props {
   fan: FanChannel;
   curves: FanCurve[];
+  insight?: HeaderInsight;
   locked: string | null;          // reason the card can't change things (emergency, identifying)
   onChanged: () => void;
   onIdentify: (fan: FanChannel) => void;
@@ -33,7 +35,7 @@ const CURVE_STATUS: Record<string, { label: string; cls: string }> = {
   over_temp: { label: 'over temperature — full speed', cls: 'text-danger' },
 };
 
-export default function FanCard({ fan, curves, locked, onChanged, onIdentify, onError }: Props) {
+export default function FanCard({ fan, curves, insight, locked, onChanged, onIdentify, onError }: Props) {
   const [pwm, setPwm] = useState(fan.manual_pwm_pct ?? fan.current_pwm_pct ?? 50);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,7 +47,8 @@ export default function FanCard({ fan, curves, locked, onChanged, onIdentify, on
   }, [fan.manual_pwm_pct, fan.current_pwm_pct, dirty]);
 
   const cls = CLASS_MAP[fan.classification] ?? CLASS_MAP.unverified;
-  const displayName = fan.name && fan.name !== fan.pwm_attr ? fan.name : `Header ${fan.pwm_attr.replace('pwm', '')}`;
+  const hasName = !!fan.name && fan.name !== fan.pwm_attr && !fan.name.toLowerCase().startsWith('header ');
+  const displayName = hasName ? fan.name : (insight?.suggested_name ?? `Header ${fan.pwm_attr.replace('pwm', '')}`);
   const curve = curves.find(c => c.id === fan.curve_id);
   const curveStatus = fan.control_mode === 'curve' && fan.curve_status ? CURVE_STATUS[fan.curve_status] : undefined;
 
@@ -64,11 +67,14 @@ export default function FanCard({ fan, curves, locked, onChanged, onIdentify, on
     <div className="bg-surface-1 border border-surface-3 rounded-lg p-4 space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="font-semibold text-sm truncate">{displayName}</h3>
+          <h3 className={`font-semibold text-sm truncate ${hasName ? '' : 'italic text-gray-300'}`}
+            title={hasName ? undefined : 'Suggested name — not saved yet'}>{displayName}</h3>
           <p className="text-xs text-gray-500">{fan.pwm_attr}{fan.rpm_attr ? ` · tach ${fan.rpm_attr}` : ' · no tach'}</p>
         </div>
         <span className={`text-xs px-2 py-0.5 rounded shrink-0 ${cls.cls}`}>{cls.label}</span>
       </div>
+
+      {insight && <InsightBadges insight={insight} />}
 
       <div className="flex items-center justify-between text-sm">
         <div className="flex items-center gap-2">
@@ -134,6 +140,8 @@ export default function FanCard({ fan, curves, locked, onChanged, onIdentify, on
       )}
 
       {locked && <p className="text-xs text-warning">{locked}</p>}
+
+      {insight && <InsightDetails insight={insight} />}
 
       <div className="flex items-center gap-3 text-xs pt-1">
         <button onClick={() => onIdentify(fan)} disabled={!!locked}

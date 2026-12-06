@@ -97,3 +97,44 @@ export interface LiveUpdate {
   identification: IdentifySession[];
   ctrl_connected: boolean;
 }
+
+export interface InsightEvidence {
+  kind: 'board' | 'bios' | 'tach' | 'user' | 'note';
+  text: string;
+  supports: string | null;
+}
+
+export interface HeaderInsight {
+  controller_id: string;
+  pwm_attr: string;
+  index: number;
+  board_header: string | null;
+  likely_role: 'cpu' | 'chassis' | 'pump' | 'chipset' | 'other' | 'unknown';
+  role_name: string;
+  confidence: 'confirmed' | 'high' | 'medium' | 'low' | 'none';
+  presence: 'detected' | 'probably_empty' | 'marked_empty' | 'unknown';
+  suggested_name: string;
+  duty_pct: number | null;
+  tach: { attr: string; rpm: number | null };
+  firmware: {
+    drive?: 'pwm' | 'dc';
+    temp_source?: string;
+    temp_source_c?: number;
+    has_weight_control?: boolean;
+    bios_curve?: { temp: number; pwm_pct: number }[];
+  };
+  evidence: InsightEvidence[];
+  channel_id?: string;
+  has_custom_name?: boolean;
+}
+
+export interface Insights {
+  board: { board_vendor?: string; board_name?: string };
+  controllers: {
+    stable_id: string;
+    chip: string;
+    profile: { name: string; source: string; exact: boolean } | null;
+    headers: HeaderInsight[];
+    tach_only: { attr: string; rpm: number | null; board_header: string | null }[];
+  }[];
+}

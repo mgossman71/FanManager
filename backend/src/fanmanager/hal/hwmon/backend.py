@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from fanmanager.hal.details import read_board, read_pwm_firmware
 from fanmanager.hal.base import (
     ControllerCapabilities, ControllerInfo, FanInputInfo, HardwareBackend,
     PwmOutputInfo, PwmReading, RpmReading, SensorCategory,
@@ -15,6 +16,7 @@ from fanmanager.hal.base import (
 
 logger = logging.getLogger(__name__)
 HWMON_BASE = Path("/sys/class/hwmon")
+DMI_BASE = Path("/sys/class/dmi/id")
 
 _TEMP_CATEGORY_MAP: list[tuple[re.Pattern, SensorCategory]] = [
     (re.compile(r"package|tctl|cpu", re.I), SensorCategory.CPU),
@@ -54,8 +56,9 @@ def _read_attr(path: Path) -> Optional[str]:
 class HwmonBackend(HardwareBackend):
     """Reads and writes hardware monitoring data via Linux sysfs hwmon."""
 
-    def __init__(self, hwmon_base: Path | None = None):
+    def __init__(self, hwmon_base: Path | None = None, dmi_base: Path | None = None):
         self._base = hwmon_base or HWMON_BASE
+        self._dmi = dmi_base or DMI_BASE
         # stable_id -> hwmon dir. hwmonN numbering can change across reboots /
         # module reloads, so entries are re-validated and rescanned on a miss.
         self._path_cache: dict[str, Path] = {}
@@ -236,3 +239,12 @@ class HwmonBackend(HardwareBackend):
         path = self._get_path(stable_id)
         if path is None: raise FileNotFoundError(f"Controller {stable_id} not found")
         (path / f"{attr}_enable").write_text(str(mode))
+    async def read_pwm_details(self, stable_id: str, attr: str) -> dict:
+        path = self._get_path(stable_id)
+        m = re.match(r"^pwm(\d+)$", attr)
+        if path is None or not m:
+            return {}
+        return read_pwm_firmware(lambda name: _read_attr(path / name), int(m.group(1)))
+
+    async def read_board_info(self) -> dict:
+        return read_board(lambda name: _read_attr(self._dmi / name))
