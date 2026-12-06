@@ -57,6 +57,15 @@ daemon behind the real API on a snapshot of pve4's actual `/sys/class/hwmon`.
 | 18 | Fixtures didn't match pve4 | Added `fixtures/pve4_live` snapshot |
 | — | `IpcServer.stop()` hangs on Python ≥ 3.12 (would skip restore) | Fixed |
 
+## Header insights ("which fan is which")
+
+`GET /api/v1/hardware/insights` (`ctrl/insights.py`, read-only) combines a board profile
+(DMI → LibreHardwareMonitor header map), the BIOS SmartFan config (`pwmN_temp_sel`, the
+auto-point curve, the weighted-temp registers, PWM/DC) and the tachs (0 RPM at ≥ 25% duty →
+"No fan detected?"). The result is a role, a confidence level and an evidence list per
+header. An Identify confirmation always wins. On pve4: pwm2 = CPU_FAN (high), pwm1 =
+CHA_FAN1 (medium), pwm3–6 show no tach response.
+
 ## Remaining
 
 - Curve editor UI (drag points); curves are currently created via API only.
