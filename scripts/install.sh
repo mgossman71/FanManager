@@ -25,7 +25,14 @@ fi
 # Create directories
 mkdir -p "$INSTALL_PREFIX" "$DATA_DIR" "$CONFIG_DIR" "$RUN_DIR"
 chown "$SERVICE_USER":"$SERVICE_USER" "$DATA_DIR"
-chmod 750 "$DATA_DIR"
+chmod 2770 "$DATA_DIR"
+
+# Pre-create the shared SQLite DB owned by the web user (the only writer).
+# The root control daemon only reads it, so this avoids a root-owned,
+# read-only DB that the unprivileged web service cannot initialize.
+touch "$DATA_DIR/fanmanager.db"
+chown "$SERVICE_USER":"$SERVICE_USER" "$DATA_DIR/fanmanager.db"
+chmod 664 "$DATA_DIR/fanmanager.db"
 
 # Install backend
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

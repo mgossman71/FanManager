@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 
@@ -36,6 +37,8 @@ class SafetyEngine:
     async def load_channels(self, db_path: str) -> None:
         """Track channels we're controlling for safe restore on shutdown."""
         import aiosqlite
+        if not os.path.exists(db_path):
+            return
         try:
             async with aiosqlite.connect(db_path) as db:
                 db.row_factory = aiosqlite.Row

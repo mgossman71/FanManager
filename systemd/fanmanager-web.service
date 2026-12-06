@@ -13,8 +13,10 @@ Environment=FANMANAGER_DB_PATH=/var/lib/fanmanager/fanmanager.db
 Environment=FANMANAGER_CTRL_SOCKET=/run/fanmanager/ctrl.sock
 EnvironmentFile=-/etc/fanmanager/config.env
 StateDirectory=fanmanager
+StateDirectoryMode=2770
 User=fanmanager
 Group=fanmanager
+UMask=0002
 
 [Install]
 WantedBy=multi-user.target

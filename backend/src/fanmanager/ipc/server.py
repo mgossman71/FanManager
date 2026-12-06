@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Awaitable, Callable
 
 from fanmanager.ipc.protocol import JsonRpcRequest, JsonRpcResponse
@@ -22,6 +23,11 @@ class IpcServer:
         self._server = await asyncio.start_unix_server(
             self._handle_client, path=self._path
         )
+        # Allow the unprivileged web user (shared group) to connect to the socket.
+        try:
+            os.chmod(self._path, 0o660)
+        except OSError:
+            logger.warning("Could not set IPC socket permissions on %s", self._path)
         logger.info("IPC server listening on %s", self._path)
 
     async def stop(self) -> None:
