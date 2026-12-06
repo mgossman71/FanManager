@@ -1,0 +1,21 @@
+[Unit]
+Description=FanManager - Control Daemon
+Documentation=https://github.com/mgossman71/FanManager
+After=sysinit.target
+Wants=fanmanager-web.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m fanmanager.ctrl
+Restart=always
+RestartSec=5
+Environment=FANMANAGER_CTRL_SOCKET=/run/fanmanager/ctrl.sock
+Environment=FANMANAGER_DB_PATH=/var/lib/fanmanager/fanmanager.db
+EnvironmentFile=-/etc/fanmanager/config.env
+RuntimeDirectory=fanmanager
+StateDirectory=fanmanager
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target

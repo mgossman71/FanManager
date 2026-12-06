@@ -1,0 +1,20 @@
+[Unit]
+Description=FanManager - Web Server
+Documentation=https://github.com/mgossman71/FanManager
+After=network.target fanmanager-ctrl.service
+Requires=fanmanager-ctrl.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m fanmanager.web
+Restart=always
+RestartSec=5
+Environment=FANMANAGER_DB_PATH=/var/lib/fanmanager/fanmanager.db
+Environment=FANMANAGER_CTRL_SOCKET=/run/fanmanager/ctrl.sock
+EnvironmentFile=-/etc/fanmanager/config.env
+StateDirectory=fanmanager
+User=fanmanager
+Group=fanmanager
+
+[Install]
+WantedBy=multi-user.target
