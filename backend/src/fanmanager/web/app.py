@@ -103,37 +103,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             while True:
                 # Send fan + sensor data every 2 seconds
-                data = await _gather_live_data(websocket.app.state)
+                data = await gather_live_data(websocket.app.state)
                 await websocket.send_json(data)
                 await asyncio.sleep(2)
         except WebSocketDisconnect:
             pass
-
-    async def _gather_live_data(state) -> dict:
-        """Gather fan and temperature data for WebSocket push."""
-        result: dict = {"fans": [], "temps": [], "status": {}}
-        try:
-            from fanmanager.web.db.database import get_db
-            db = await get_db(state.settings.db_path)
-            try:
-                async with db.execute("SELECT * FROM fan_channels ORDER BY sort_order") as cur:
-                    fans = await cur.fetchall()
-                result["fans"] = [dict(f) for f in fans]
-            finally:
-                await db.close()
-        except Exception:
-            pass
-        try:
-            controllers = await state.ctrl_client.call("hal.discover_controllers")
-            for ctrl in controllers:
-                temps = await state.ctrl_client.call("hal.read_all_temperatures",
-                                                      {"stable_id": ctrl["stable_id"]})
-                for t in temps:
-                    t["controller_name"] = ctrl["name"]
-                result["temps"].extend(temps)
-        except Exception:
-            pass
-        return result
 
     # Serve frontend static files.
     # Use the configured path when installed (e.g. /opt/fanmanager/frontend);
@@ -146,3 +120,62 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
 
     return app
+
+
+async def gather_live_data(state) -> dict:
+    """Gather fan + temperature data for the WebSocket push.
+
+    Fan rows come from the DB (the *configuration*), but the DB snapshot
+    columns current_rpm/current_pwm_pct are never written by anything, so the
+    live RPM and PWM are read from the control daemon (which owns the hardware)
+    over IPC and merged into each row. Kept at module scope so it is unit
+    testable without running the HTTP/WS server.
+    """
+    result: dict = {"fans": [], "temps": [], "status": {}}
+    try:
+        from fanmanager.web.db.database import get_db
+        db = await get_db(state.settings.db_path)
+        try:
+            async with db.execute("SELECT * FROM fan_channels ORDER BY sort_order") as cur:
+                fans = await cur.fetchall()
+            result["fans"] = [dict(f) for f in fans]
+        finally:
+            await db.close()
+    except Exception:
+        pass
+
+    client = getattr(state, "ctrl_client", None)
+
+    # Live RPM + PWM per channel, read from hardware via the ctrl daemon.
+    if client is not None:
+        for fan in result["fans"]:
+            sid = fan.get("controller_id")
+            rpm_attr = fan.get("rpm_attr")
+            pwm_attr = fan.get("pwm_attr")
+            if sid and rpm_attr:
+                try:
+                    r = await client.call("hal.read_rpm", {"stable_id": sid, "attr": rpm_attr})
+                    fan["current_rpm"] = (r or {}).get("value")
+                except Exception:
+                    pass
+            if sid and pwm_attr:
+                try:
+                    p = await client.call("hal.read_pwm", {"stable_id": sid, "attr": pwm_attr})
+                    if p:
+                        fan["current_pwm_pct"] = p.get("value_pct")
+                        fan["pwm_enable"] = p.get("enable_mode")
+                except Exception:
+                    pass
+
+    try:
+        if client is not None:
+            controllers = await client.call("hal.discover_controllers")
+            for ctrl in controllers:
+                temps = await client.call("hal.read_all_temperatures",
+                                          {"stable_id": ctrl["stable_id"]})
+                for t in temps:
+                    t["controller_name"] = ctrl["name"]
+                result["temps"].extend(temps)
+    except Exception:
+        pass
+    return result
