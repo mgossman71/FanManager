@@ -19,16 +19,13 @@ if [ -f "$DB" ]; then
 fi
 
 # Reinstall
-rm -rf "$INSTALL_PREFIX/src"
-cp -r "$SCRIPT_DIR/backend/src" "$INSTALL_PREFIX/"
-pip3 install --break-system-packages "$INSTALL_PREFIX/src" 2>/dev/null || pip3 install "$INSTALL_PREFIX/src"
+# Reinstall into the isolated virtualenv (no system Python changes)
+"$INSTALL_PREFIX/venv/bin/pip" install "$SCRIPT_DIR/backend"
 
-# Rebuild frontend
-if command -v npm &>/dev/null && [ -d "$SCRIPT_DIR/frontend" ]; then
-    cd "$SCRIPT_DIR/frontend"
-    npm ci && npm run build
-    rm -rf "$INSTALL_PREFIX/frontend-dist"
-    cp -r dist "$INSTALL_PREFIX/frontend-dist"
+# Refresh the prebuilt frontend (no Node/npm needed on this host)
+if [ -d "$SCRIPT_DIR/frontend/dist" ]; then
+    rm -rf "$INSTALL_PREFIX/frontend"
+    cp -r "$SCRIPT_DIR/frontend/dist" "$INSTALL_PREFIX/frontend"
 fi
 
 # Restart

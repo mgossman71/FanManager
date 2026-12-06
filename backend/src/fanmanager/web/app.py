@@ -132,9 +132,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pass
         return result
 
-    # Serve frontend static files
-    static_dir = Path(__file__).parent.parent.parent.parent.parent / "frontend" / "dist"
-    if static_dir.exists():
+    # Serve frontend static files.
+    # Use the configured path when installed (e.g. /opt/fanmanager/frontend);
+    # otherwise fall back to the repo layout (repo/frontend/dist) for dev.
+    if settings.static_dir:
+        static_dir = Path(settings.static_dir)
+    else:
+        static_dir = Path(__file__).parent.parent.parent.parent.parent / "frontend" / "dist"
+    if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
 
     return app

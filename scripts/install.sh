@@ -8,6 +8,7 @@ INSTALL_PREFIX="/opt/fanmanager"
 DATA_DIR="/var/lib/fanmanager"
 CONFIG_DIR="/etc/fanmanager"
 RUN_DIR="/run/fanmanager"
+VENV_DIR="$INSTALL_PREFIX/venv"
 SERVICE_USER="fanmanager"
 WEB_PORT="${FANMANAGER_PORT:-8095}"
 
@@ -31,18 +32,31 @@ SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cp -r "$SCRIPT_DIR/backend/src" "$INSTALL_PREFIX/"
 echo "Backend installed to $INSTALL_PREFIX/src"
 
-# Install Python dependencies
-pip3 install --break-system-packages \
-    "$INSTALL_PREFIX/src" 2>/dev/null || pip3 install \
-    "$INSTALL_PREFIX/src"
+# Require python3 with venv support so dependencies stay isolated from the host
+if ! command -v python3 &>/dev/null; then
+    echo "ERROR: python3 not found. Install it: apt-get install -y python3 python3-venv"
+    exit 1
+fi
+if ! python3 -m venv --help &>/dev/null; then
+    echo "ERROR: the python3 'venv' module is unavailable."
+    echo "Install the one required host package, then re-run this script:"
+    echo "    apt-get install -y python3-venv"
+    exit 1
+fi
 
-# Build frontend
-if command -v npm &>/dev/null && [ -d "$SCRIPT_DIR/frontend" ]; then
-    cd "$SCRIPT_DIR/frontend"
-    npm ci
-    npm run build
-    cp -r dist "$INSTALL_PREFIX/frontend-dist"
-    echo "Frontend built to $INSTALL_PREFIX/frontend-dist"
+# Isolated virtualenv — all Python dependencies live here, never in system Python
+python3 -m venv "$VENV_DIR"
+"$VENV_DIR/bin/pip" install --upgrade pip >/dev/null
+"$VENV_DIR/bin/pip" install "$SCRIPT_DIR/backend"
+echo "Python dependencies installed into $VENV_DIR"
+
+# Frontend is prebuilt and shipped in the repo — no Node/npm needed on this host
+if [ -d "$SCRIPT_DIR/frontend/dist" ]; then
+    rm -rf "$INSTALL_PREFIX/frontend"
+    cp -r "$SCRIPT_DIR/frontend/dist" "$INSTALL_PREFIX/frontend"
+    echo "Frontend copied to $INSTALL_PREFIX/frontend"
+else
+    echo "WARNING: frontend/dist not found in the repo; the web UI will not be served."
 fi
 
 # Install config
@@ -52,6 +66,7 @@ FANMANAGER_HOST=0.0.0.0
 FANMANAGER_PORT=$WEB_PORT
 FANMANAGER_DB_PATH=$DATA_DIR/fanmanager.db
 FANMANAGER_CTRL_SOCKET=$RUN_DIR/ctrl.sock
+FANMANAGER_STATIC_DIR=$INSTALL_PREFIX/frontend
 FANMANAGER_LOG_LEVEL=INFO
 FANMANAGER_JWT_SECRET=$(head -c 32 /dev/urandom | xxd -p)
 EOF

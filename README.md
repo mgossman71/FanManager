@@ -63,9 +63,9 @@ the web process never touches hardware directly.
 ## Requirements
 
 - **Proxmox VE 8 or 9** (Debian-based, systemd)
-- **Python 3.9+** and `pip`
+- **Python 3.9+** with the `venv` module (Debian/Proxmox package `python3-venv`). All Python dependencies are installed into an **isolated virtualenv** at `/opt/fanmanager/venv` — nothing is installed into the host's system Python.
 - A Super I/O / `hwmon` driver already loaded on the host (e.g. `nct6775`/`nct6796`/`nct6798`, `coretemp`, `nvme`). FanManager **does not load kernel modules** for you.
-- Optional (to build the dashboard from source on-host): Node.js 18+ and `npm`. Prebuilt `frontend/dist` can be served without npm.
+- **No Node.js/npm on the host** — the dashboard is prebuilt and committed in the repo, so it is served as static files.
 
 ---
 
@@ -74,25 +74,31 @@ the web process never touches hardware directly.
 ```bash
 git clone https://github.com/mgossman71/FanManager.git
 cd FanManager
+sudo apt-get install -y python3-venv     # the one host package required
 sudo bash scripts/install.sh
 ```
 
 What it does:
 1. Creates the system user `fanmanager` and directories under `/opt/fanmanager`, `/var/lib/fanmanager`, `/etc/fanmanager`, `/run/fanmanager`.
-2. Installs the Python backend and builds the frontend (if `npm` is present).
-3. Writes `/etc/fanmanager/config.env` with a randomly generated JWT secret.
-4. Installs, enables, and starts the `fanmanager-ctrl` and `fanmanager-web` systemd units.
+2. Builds an **isolated virtualenv** at `/opt/fanmanager/venv` and installs the backend + its dependencies there (never into system Python).
+3. Copies the **prebuilt** dashboard from the repo to `/opt/fanmanager/frontend` (no Node/npm on the host).
+4. Writes `/etc/fanmanager/config.env` with a randomly generated JWT secret.
+5. Installs, enables, and starts the `fanmanager-ctrl` and `fanmanager-web` systemd units.
+
+> If `python3-venv` is missing, the script prints the `apt-get` command and stops rather than changing your host on its own.
 
 Open the dashboard at **http://&lt;host&gt;:8095** (API docs at `/api/docs`).
 
 **Default login: `admin` / `admin` — change it immediately.**
 
+To remove everything: `sudo bash scripts/uninstall.sh` (or just `rm -rf /opt/fanmanager`), which deletes the app, its virtualenv, and the dashboard — leaving no system-Python residue.
+
 ### Upgrade / uninstall
 
 ```bash
-sudo bash scripts/upgrade.sh            # re-pull + reinstall, keeps data/config
-sudo bash scripts/uninstall.sh          # removes services; keeps data/config
-sudo bash scripts/uninstall.sh --purge  # also removes data + config
+sudo bash scripts/upgrade.sh                    # re-pull + reinstall into the venv, keeps data/config
+sudo bash scripts/uninstall.sh                  # removes services; keeps data/config
+sudo bash scripts/uninstall.sh --purge          # also removes data + config
 ```
 
 ---

@@ -10,9 +10,12 @@ venv/
 
 # Node
 node_modules/
-frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
+# frontend/dist is INTENTIONALLY committed: a prebuilt dashboard is shipped so
+# Proxmox hosts never need Node/npm to serve the UI. Re-include it despite the
+# global dist/ rule above.
+!frontend/dist/
 
 # Database
 *.db

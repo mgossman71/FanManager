@@ -22,15 +22,15 @@ rm -f /etc/systemd/system/fanmanager-ctrl.service
 rm -f /etc/systemd/system/fanmanager-web.service
 systemctl daemon-reload
 
-# Uninstall Python package
-pip3 uninstall fanmanager -y 2>/dev/null || true
-
-# Remove files
+# Remove app, isolated venv, and prebuilt frontend.
+# Nothing was ever installed into the system Python, so there is nothing to pip-uninstall.
 rm -rf "$INSTALL_PREFIX"
 echo "Application files removed"
 
-# Config and data preserved by default
-if [ "${FANMANAGER_PURGE:-0}" = "1" ]; then
+# Config and data preserved by default (purge with --purge or FANMANAGER_PURGE=1)
+PURGE="${FANMANAGER_PURGE:-0}"
+[ "${1:-}" = "--purge" ] && PURGE=1
+if [ "$PURGE" = "1" ]; then
     rm -rf "$DATA_DIR" "$CONFIG_DIR"
     echo "Data and config purged"
 else

@@ -6,7 +6,7 @@ Wants=fanmanager-web.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -m fanmanager.ctrl
+ExecStart=/opt/fanmanager/venv/bin/python -m fanmanager.ctrl
 Restart=always
 RestartSec=5
 Environment=FANMANAGER_CTRL_SOCKET=/run/fanmanager/ctrl.sock
