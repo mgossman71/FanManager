@@ -77,6 +77,10 @@ systemctl kill -s KILL fanmanager-ctrl   # -> ExecStopPost restores, then restar
 
 - Target: pve4, ASUS TUF Z390-PLUS GAMING, NCT6798D at hwmon2 (numbering can change;
   channels are keyed by stable device-path ID). No fan labels exposed by the driver.
+- nct6775 driver quirk: manual mode at duty 255 reads back as `pwmN_enable=0`. Restore
+  logic treats 0 like 1 (ours → hand back to firmware); the simulator models this.
+- Verified on pve4 hardware 2026-12-06: manual, curve, emergency hold, clean stop,
+  SIGKILL + ExecStopPost restore, ctrl restart under a running web.
 - Two processes: `fanmanager-ctrl` (root, sole hardware writer) + `fanmanager-web`
   (user `fanmanager`, sole DB writer). SQLite in WAL mode.
 - Admin password: `fanmanager-passwd` on the host; `--generate` prints a random one.

@@ -18,6 +18,10 @@ async def h(tmp_path):
         yield harness
 
 
+# nct6775 reports manual-at-255 as enable=0 ("full speed"), as seen on pve4.
+FULL = (255, 0)
+
+
 def raw(pct: float) -> int:
     return int(pct / 100 * 255)
 
@@ -174,7 +178,7 @@ class TestCurves:
                 h.backend.set_value(c.stable_id, f"{t.attr}_input", "MISSING")
         await h.daemon.curve_engine.evaluate_all(now=5000.0)
         assert h.daemon.curve_engine.status()[fid]["status"] == "failsafe_no_temps"
-        assert await h.hw("pwm1") == (255, 1)
+        assert await h.hw("pwm1") == FULL
 
     async def test_zero_reading_sensors_are_ignored(self, h):
         """nct6798 PCH_* read 0 on pve4; they must not count as 0 C."""
@@ -216,7 +220,7 @@ class TestCurves:
         sid = [c for c in await h.backend.discover_controllers() if c.name == "coretemp"][0].stable_id
         h.backend.set_value(sid, "temp1_input", 97000)   # Package id 0
         await h.daemon.curve_engine.evaluate_all(now=9000.0)
-        assert await h.hw("pwm1") == (255, 1)
+        assert await h.hw("pwm1") == FULL
 
 
 # ---------------------------------------------------------------- safety
@@ -230,14 +234,14 @@ class TestEmergency:
         for i in range(5):
             await h.daemon.curve_engine.evaluate_all(now=2000.0 + 2 * i)
         for n in range(1, 7):
-            assert await h.hw(f"pwm{n}") == (255, 1)
+            assert await h.hw(f"pwm{n}") == FULL
 
     async def test_manual_change_during_emergency_is_deferred(self, h):
         fid = (await h.fan("pwm2"))["id"]
         await h.http.post("/api/v1/safety/emergency")
         r = await h.http.post(f"/api/v1/fans/{fid}/mode", json={"mode": "manual", "pwm_pct": 30})
         assert r.status_code == 200
-        assert await h.hw("pwm2") == (255, 1)            # still full speed
+        assert await h.hw("pwm2") == FULL            # still full speed
         await h.http.delete("/api/v1/safety/emergency")
         assert await h.hw("pwm2") == (raw(30), 1)        # applied on clear
 
@@ -285,9 +289,9 @@ class TestIdentificationWizard:
         r = await h.http.post(f"/api/v1/fans/{fid}/identify/start", json={"test_pwm_pct": 100})
         assert r.status_code == 200, r.text
         sess = r.json()["session_id"]
-        assert await h.hw("pwm2") == (255, 1)
+        assert await h.hw("pwm2") == FULL
         await h.daemon.apply_channels()                 # must not stomp on the test
-        assert await h.hw("pwm2") == (255, 1)
+        assert await h.hw("pwm2") == FULL
         live = await gather_live_data(h.app.state)
         assert live["identification"][0]["pwm_attr"] == "pwm2"
         r = await h.http.post(f"/api/v1/fans/{fid}/identify/cancel", json={"session_id": sess})
@@ -322,7 +326,7 @@ class TestIdentificationWizard:
         await h.http.post(f"/api/v1/fans/{fid}/identify/start", json={"test_pwm_pct": 20})
         await h.http.post("/api/v1/safety/emergency")
         assert not h.daemon.identification.active_keys()
-        assert await h.hw("pwm1") == (255, 1)
+        assert await h.hw("pwm1") == FULL
 
 
 # ---------------------------------------------------------------- profiles
@@ -335,7 +339,7 @@ class TestProfiles:
         r = await h.http.post(f"/api/v1/profiles/{pid}/activate")
         assert r.status_code == 200 and r.json()["channels"] == 6
         for n in range(1, 7):
-            assert await h.hw(f"pwm{n}") == (255, 1)
+            assert await h.hw(f"pwm{n}") == FULL
 
     async def test_disabled_channels_are_skipped(self, h):
         fid = (await h.fan("pwm6"))["id"]

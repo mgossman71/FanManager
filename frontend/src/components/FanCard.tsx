@@ -23,7 +23,7 @@ const CLASS_MAP: Record<string, { label: string; cls: string }> = {
 
 // pwmN_enable as reported by the chip -- shows who is really driving the fan.
 const ENABLE_LABEL: Record<number, string> = {
-  0: 'full speed', 1: 'FanManager', 2: 'BIOS (thermal cruise)', 3: 'BIOS (speed cruise)',
+  0: 'full speed (manual 100%)', 1: 'FanManager', 2: 'BIOS (thermal cruise)', 3: 'BIOS (speed cruise)',
   4: 'BIOS (SmartFan III)', 5: 'BIOS (SmartFan IV)',
 };
 

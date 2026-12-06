@@ -12,6 +12,10 @@ from fanmanager.hal.base import (
 from fanmanager.hal.hwmon.backend import _classify_temp, _read_attr
 
 
+def _read_name(path: Path) -> str:
+    return _read_attr(path / "name") or ""
+
+
 class SimulationBackend(HardwareBackend):
     """Reads from fixture dirs mirroring /sys/class/hwmon. Writes go to overlay."""
 
@@ -119,16 +123,25 @@ class SimulationBackend(HardwareBackend):
             return PwmReading(attr=attr, value_pct=0.0, raw_value=0, enable_mode=0)
         raw_str = self._read_overlay_or_file(stable_id, path, attr)
         raw = int(raw_str) if raw_str else 0
-        enable_str = self._read_overlay_or_file(stable_id, path, f"{attr}_enable")
-        enable = int(enable_str) if enable_str else 0
+        enable = self._driver_enable(stable_id, path, attr)
         pct = self.raw_to_pct(raw, caps.pwm_min, caps.pwm_max)
         return PwmReading(attr=attr, value_pct=pct, raw_value=raw, enable_mode=enable)
+
+    def _driver_enable(self, stable_id: str, path: Path, attr: str) -> int:
+        """Mimic nct6775: manual mode at duty 255 reads back as enable=0
+        ("full speed"), observed on pve4's nct6798."""
+        val = self._read_overlay_or_file(stable_id, path, f"{attr}_enable")
+        enable = int(val) if val else 0
+        if enable == 1 and _read_name(path).startswith("nct"):
+            raw = self._read_overlay_or_file(stable_id, path, attr)
+            if raw is not None and int(raw) >= 255:
+                return 0
+        return enable
 
     async def read_pwm_enable(self, stable_id: str, attr: str) -> int:
         path = self._get_path(stable_id)
         if path is None: return 0
-        val = self._read_overlay_or_file(stable_id, path, f"{attr}_enable")
-        return int(val) if val else 0
+        return self._driver_enable(stable_id, path, attr)
 
     async def read_temperature(self, stable_id: str, attr: str) -> Optional[TempReading]:
         path = self._get_path(stable_id)
