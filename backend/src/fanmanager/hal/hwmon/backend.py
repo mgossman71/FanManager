@@ -103,6 +103,8 @@ class HwmonBackend(HardwareBackend):
             if m:
                 val = _read_attr(f)
                 if val is not None: enable_modes.add(int(val))
+        caps.enable_modes = sorted(enable_modes) if enable_modes else [1]
+        return caps
 
     async def list_fan_inputs(self, stable_id: str) -> list[FanInputInfo]:
         path = self._get_path(stable_id)
