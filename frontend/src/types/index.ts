@@ -1,3 +1,5 @@
+export type ControlMode = 'auto' | 'manual' | 'curve';
+
 export interface FanChannel {
   id: string;
   controller_id: string;
@@ -12,10 +14,15 @@ export interface FanChannel {
   hub_fan_count: number;
   min_pwm_pct: number;
   max_pwm_pct: number;
-  control_mode: string;
+  control_mode: ControlMode;
   curve_id: string | null;
+  manual_pwm_pct: number | null;
   current_pwm_pct: number | null;
   current_rpm: number | null;
+  // live-only fields (WebSocket)
+  pwm_enable?: number;
+  curve_status?: string;
+  curve_temp?: number | null;
 }
 
 export interface TempSensor {
@@ -58,12 +65,35 @@ export interface Controller {
 
 export interface SafetyStatus {
   emergency_active: boolean;
+  emergency_reason?: string;
+  emergency_auto?: boolean;
   sensor_failures: string[];
   conflicts_detected: string[];
+  cpu_temp_c?: number | null;
+  trip_temp_c?: number;
+}
+
+export interface RpmInput {
+  controller_id: string;
+  controller_name: string;
+  attr: string;
+  label: string;
+  rpm: number | null;
+}
+
+export interface IdentifySession {
+  session_id: string;
+  controller_id: string;
+  pwm_attr: string;
+  test_pwm_pct: number;
+  expires_in: number;
 }
 
 export interface LiveUpdate {
   fans: FanChannel[];
   temps: TempSensor[];
   status: SafetyStatus;
+  rpms: RpmInput[];
+  identification: IdentifySession[];
+  ctrl_connected: boolean;
 }

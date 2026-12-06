@@ -2,61 +2,82 @@
 
 Last updated: 2026-12-06
 
-## Current State
+## Current state
 
-Phase 1 foundation complete and tested. 58 passing tests.
+Fan control works end to end (UI → API → DB → `channels.apply` → root daemon → sysfs),
+with safety fail-safes and enforced login. 108 tests pass; the core ones run the real
+daemon behind the real API on a snapshot of pve4's actual `/sys/class/hwmon`.
 
-## Completed
+> The previous checkpoint claimed "Phase 1 complete, 58 tests" while no fan could be
+> controlled from the UI. The 2026-12-06 review found why; every finding below now has
+> a regression test in `backend/tests/test_control_path.py`.
 
-- M1 Scaffolding: project structure, build tooling, simulation fixtures, docs
-- M2 HAL: HardwareBackend interface, HwmonBackend, SimulationBackend, stable identity
-- M3 Control Daemon: fanmanager-ctrl with JSON-RPC Unix socket IPC server
-- M4 Discovery Engine: full hwmon scan, controller inventory, fan/temp enumeration
-- M5 Web Backend: FastAPI, SQLite (WAL), JWT auth, fan/curve/profile/safety CRUD
-- M6 Curve Engine: interpolation, hysteresis, ramp rates, min/max, emergency override
-- M7 Safety Engine: emergency cooling, sensor monitoring, conflict detection, restore
-- M8 Identification Wizard: start/sweep/confirm/cancel with auto-restore timer
-- M9 Frontend Dashboard: React + Vite + Tailwind, dark-mode fan cards, live WS
-- M12 Deployment: systemd units, install/uninstall/upgrade scripts, CLI, Makefile
+## How control works (read this before changing anything)
 
-## Remaining (Phase 1 polish / validation)
+- **Web never writes hardware.** It validates, persists the channel's desired state
+  (`control_mode`, `manual_pwm_pct`, `curve_id`, min/max) and calls IPC `channels.apply`.
+  Raw `hal.write_*` is not served over IPC.
+- **The daemon reconciles.** `ControlDaemon.apply_channels` re-reads the DB (read-only)
+  and makes the hardware match: `auto` → `pwmN_enable = original_enable` (firmware),
+  `manual` → enable=1 then duty cycle, `curve` → `CurveEngine`.
+- **One write path.** All daemon writes go through `ControlDaemon.write_manual`. It enforces
+  min PWM, refuses during emergency and identification, and records each output for restore.
+- **Restore is layered.** Clean stop → `restore_all()`. Any exit (crash or SIGKILL) → systemd
+  `ExecStopPost=python -m fanmanager.ctrl.restore` → every channel left in manual (1) or
+  full-speed (0) goes back to `original_enable` (5 = SmartFan IV if unknown).
+- **Emergency is a latch.** The curve engine pauses, and manual/identification are refused.
+  It trips automatically at CPU ≥ 95 °C, or when CPU temps are unreadable for 3 polls while
+  FanManager drives any fan, and clears automatically at ≤ 85 °C. A manual emergency must be
+  ended manually. While it is active, channel changes are saved and applied when it clears.
+- **Curves** use temperature hysteresis on the target and per-second ramp limits starting
+  from the fan's real speed. With no valid sources they fail safe to `emergency_pwm`.
+  Readings outside 1–125 °C are ignored (pve4's PCH_* report 0).
 
-- M10 Curve Editor: interactive drag-and-drop UI (Recharts wired)
-- M11 Profile switching wiring in UI + persistence
-- Fan channel mapping UI (independent PWM<->RPM assignment)
-- Full fan identification wizard UI flow
-- End-to-end validation on live pve4 hardware
+## Review findings → status (2026-12-06)
 
-## Blocked
+| # | Finding | Status |
+|---|---------|--------|
+| 1 | Mode dropdown no-op for manual/curve | Fixed |
+| 2 | `CurveEngine._row_to_channel` missing | Fixed (`ctrl/channels.py`) |
+| 3 | Daemon read DB only at boot | Fixed (`channels.apply`) |
+| 4 | Selecting a curve never applied it | Fixed |
+| 5 | Profiles only flipped a flag | Fixed |
+| 6 | Curve engine overwrote emergency | Fixed |
+| 7 | Restore list frozen at boot; no crash restore | Fixed (+ ExecStopPost) |
+| 8 | `original_enable` captured 0/1 | Fixed + DB migration; pve4 pwm3/4/6 reset live |
+| 9 | Dead "CPU fan ≥ min" guard | Fixed (min enforced per channel, daemon-side) |
+| 10 | No fail-safe on sensor loss | Fixed |
+| 11 | Emergency only ≥ 100 °C, never cleared | Fixed (95 / 85 °C) |
+| 12 | PWM written before enable=1 | Fixed |
+| 13 | Ramp started from 0% | Fixed |
+| 14 | No auth (admin/admin, CORS *) | Fixed (JWT on API + WS, scrypt, `fanmanager-passwd`) |
+| 15 | IPC client never reconnected | Fixed |
+| 16 | ~15 IPC calls per WS frame; blocking pgrep | Fixed (`status.live`, `to_thread`) |
+| 17 | Identification vs curve engine race | Fixed (output lock) |
+| 18 | Fixtures didn't match pve4 | Added `fixtures/pve4_live` snapshot |
+| — | `IpcServer.stop()` hangs on Python ≥ 3.12 (would skip restore) | Fixed |
 
-- (none)
+## Remaining
 
-## Key Decisions Made
+- Curve editor UI (drag points); curves are currently created via API only.
+- Per-channel temperature-source picker in the UI (curves default to `Package id 0`).
+- Physical fan mapping on pve4: run **Identify…** on each header (only fan1/fan2 report RPM).
+- Hardware validation on pve4 for each new release (see Verification below).
 
-- Two-process architecture: fanmanager-ctrl (root) + fanmanager-web (unprivileged)
-- JSON-RPC 2.0 over Unix domain socket for IPC
-- PWM normalized to 0-100% in application, HAL handles raw conversion (0-255)
-- Stable hardware ID = SHA-256 of sysfs device symlink target (survives reboot)
-- Fan channels decouple PWM from RPM (independent mapping)
-- Curve engine runs in ctrl daemon, not web app (survives web outage)
-- SQLite with WAL mode for persistence
-- Simulation fixtures mirror real sysfs structure for cross-platform dev
-- Missing RPM (fan3=0) treated as "no feedback", NOT fan failure
+## Verification on pve4
 
-## Test Coverage (58 passing)
+```
+cat /sys/class/hwmon/hwmon2/pwm{1..6}_enable           # 5 = BIOS SmartFan
+journalctl -u fanmanager-ctrl -f                        # "Applied channels", restores
+systemctl stop fanmanager-ctrl   # -> all channels back to 5
+systemctl kill -s KILL fanmanager-ctrl   # -> ExecStopPost restores, then restart
+```
 
-- test_discovery.py: controller enumeration, stable IDs, channel counts
-- test_pwm.py: pct<->raw conversion, read/write, restore, overlay
-- test_rpm_and_temps.py: CPU/chassis RPM, hub no-RPM case, all temp categories
-- test_curves.py: interpolation edge cases, built-in curves
-- test_identification.py: wizard start/sweep/confirm/cancel + auto-restore
-- test_safety.py: emergency on/off/idempotent, status
-- test_api.py: health, hardware, curves CRUD, profiles, auth (E2E over ASGI)
+## Key facts
 
-## Notes
-
-- Development on macOS (ARM64), deployment on Proxmox VE 8/9 (Linux x86_64)
-- Use `make cli-discover` / `cli-status` for simulation-mode hardware inspection
-- Target hardware: ASUS TUF Z390-PLUS GAMING, NCT6798D, pve4
-- Frontend builds to frontend/dist (154KB JS), served by FastAPI StaticFiles
-- Default port 8095, login admin/admin (CHANGE IN PRODUCTION)
+- Target: pve4, ASUS TUF Z390-PLUS GAMING, NCT6798D at hwmon2 (numbering can change;
+  channels are keyed by stable device-path ID). No fan labels exposed by the driver.
+- Two processes: `fanmanager-ctrl` (root, sole hardware writer) + `fanmanager-web`
+  (user `fanmanager`, sole DB writer). SQLite in WAL mode.
+- Admin password: `fanmanager-passwd` on the host; `--generate` prints a random one.
+- Dev: `make test`, `bash scripts/smoke-test.sh` (two real processes, simulation).

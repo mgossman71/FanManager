@@ -28,6 +28,17 @@ if [ -d "$SCRIPT_DIR/frontend/dist" ]; then
     cp -r "$SCRIPT_DIR/frontend/dist" "$INSTALL_PREFIX/frontend"
 fi
 
+# Systemd units may have changed (e.g. ExecStopPost fan-restore hook)
+cp "$SCRIPT_DIR/systemd/fanmanager-ctrl.service" /etc/systemd/system/
+cp "$SCRIPT_DIR/systemd/fanmanager-web.service" /etc/systemd/system/
+systemctl daemon-reload
+
+# Auth is enforced from 0.2 on: make sure an admin password exists.
+CONFIG="/etc/fanmanager/config.env"
+chown root:fanmanager "$CONFIG" && chmod 640 "$CONFIG"
+ln -sf "$INSTALL_PREFIX/venv/bin/fanmanager-passwd" /usr/local/sbin/fanmanager-passwd
+"$INSTALL_PREFIX/venv/bin/fanmanager-passwd" --config "$CONFIG" --if-unset --generate
+
 # Restart
 systemctl start fanmanager-ctrl.service
 systemctl start fanmanager-web.service

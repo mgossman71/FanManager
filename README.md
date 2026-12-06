@@ -89,7 +89,9 @@ What it does:
 
 Open the dashboard at **http://&lt;host&gt;:8095** (API docs at `/api/docs`).
 
-**Default login: `admin` / `admin` — change it immediately.**
+**Login:** user `admin`. The installer generates a random password and prints it once.
+Change or reset it any time with `sudo fanmanager-passwd`, then
+`systemctl restart fanmanager-web`. Every API route and the live WebSocket require login.
 
 To remove everything: `sudo bash scripts/uninstall.sh` (or just `rm -rf /opt/fanmanager`), which deletes the app, its virtualenv, and the dashboard — leaving no system-Python residue.
 
@@ -115,6 +117,7 @@ Runtime config lives in `/etc/fanmanager/config.env` (all variables prefixed
 | `FANMANAGER_DB_PATH` | `/var/lib/fanmanager/fanmanager.db` | SQLite path |
 | `FANMANAGER_CTRL_SOCKET` | `/run/fanmanager/ctrl.sock` | ctrl↔web IPC socket |
 | `FANMANAGER_JWT_SECRET` | *(random at install)* | Auth signing key |
+| `FANMANAGER_ADMIN_PASSWORD_HASH` | *(set by `fanmanager-passwd`)* | scrypt hash of the admin password |
 | `FANMANAGER_LOG_LEVEL` | `INFO` | Log verbosity |
 
 After editing: `systemctl restart fanmanager-ctrl fanmanager-web`.

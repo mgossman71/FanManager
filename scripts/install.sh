@@ -80,6 +80,15 @@ EOF
     echo "Config written to $CONFIG_DIR/config.env"
 fi
 
+# Config holds the JWT secret + admin password hash: root-owned, readable by
+# the web service group only.
+chown root:"$SERVICE_USER" "$CONFIG_DIR/config.env"
+chmod 640 "$CONFIG_DIR/config.env"
+
+# Admin CLI on PATH, then set an initial password if none exists (printed once).
+ln -sf "$VENV_DIR/bin/fanmanager-passwd" /usr/local/sbin/fanmanager-passwd
+"$VENV_DIR/bin/fanmanager-passwd" --config "$CONFIG_DIR/config.env" --if-unset --generate
+
 # Install systemd services
 cp "$SCRIPT_DIR/systemd/fanmanager-ctrl.service" /etc/systemd/system/
 cp "$SCRIPT_DIR/systemd/fanmanager-web.service" /etc/systemd/system/
@@ -97,4 +106,4 @@ echo ""
 echo "=== Installation complete ==="
 echo "Dashboard: http://$(hostname):$WEB_PORT"
 echo "API docs:  http://$(hostname):$WEB_PORT/api/docs"
-echo "Default login: admin / admin (CHANGE THIS!)"
+echo "Login: admin / (the password printed above). Change it with: fanmanager-passwd"
