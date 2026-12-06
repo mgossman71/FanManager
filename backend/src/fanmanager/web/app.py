@@ -6,7 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -91,9 +91,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(401, "Invalid credentials")
         return LoginResponse(token=app.state.auth.create_token(body.username))
 
-    # WebSocket for live updates
-    from fastapi import WebSocket, WebSocketDisconnect
-
+    # WebSocket for live updates.
+    # NOTE: WebSocket/WebSocketDisconnect are imported at module top so the
+    # `websocket: WebSocket` annotation resolves under `from __future__ import
+    # annotations`; a function-local import leaves it an unresolved forward
+    # reference and FastAPI wrongly treats the param as a required query arg,
+    # rejecting every upgrade with HTTP 403 before accept().
     @app.websocket("/api/v1/ws")
     async def ws_endpoint(websocket: WebSocket):
         await websocket.accept()
