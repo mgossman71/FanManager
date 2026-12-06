@@ -35,6 +35,15 @@ def _classify_temp(label: str, sensor_name: str) -> SensorCategory:
     return SensorCategory.OTHER
 
 
+def _to_int(val: Optional[str]) -> Optional[int]:
+    if val is None or val == "":
+        return None
+    try:
+        return int(val)
+    except ValueError:
+        return None
+
+
 def _read_attr(path: Path) -> Optional[str]:
     try:
         return path.read_text().strip()
@@ -47,6 +56,10 @@ class HwmonBackend(HardwareBackend):
 
     def __init__(self, hwmon_base: Path | None = None):
         self._base = hwmon_base or HWMON_BASE
+        # stable_id -> hwmon dir. hwmonN numbering can change across reboots /
+        # module reloads, so entries are re-validated and rescanned on a miss.
+        self._path_cache: dict[str, Path] = {}
+        self._caps_cache: dict[str, ControllerCapabilities] = {}
 
     async def discover_controllers(self) -> list[ControllerInfo]:
         controllers: list[ControllerInfo] = []
@@ -75,13 +88,29 @@ class HwmonBackend(HardwareBackend):
             return str(hwmon_dir)
 
     def _get_path(self, stable_id: str) -> Optional[Path]:
+        cached = self._path_cache.get(stable_id)
+        if cached is not None and cached.exists() and \
+                self.compute_stable_id(self._resolve_device_path(cached)) == stable_id:
+            return cached
+        self._path_cache.pop(stable_id, None)
+        self._caps_cache.pop(stable_id, None)
+        if not self._base.exists():
+            return None
         for entry in self._base.iterdir():
             if not entry.is_dir():
                 continue
             device = self._resolve_device_path(entry)
-            if self.compute_stable_id(device) == stable_id:
+            sid = self.compute_stable_id(device)
+            self._path_cache[sid] = entry
+            if sid == stable_id:
                 return entry
         return None
+
+    async def _pwm_range(self, stable_id: str) -> tuple[int, int]:
+        caps = self._caps_cache.get(stable_id)
+        if caps is None:
+            caps = await self.controller_capabilities(stable_id)
+        return caps.pwm_min, caps.pwm_max
 
     async def controller_capabilities(self, stable_id: str) -> ControllerCapabilities:
         path = self._get_path(stable_id)
@@ -104,6 +133,7 @@ class HwmonBackend(HardwareBackend):
                 val = _read_attr(f)
                 if val is not None: enable_modes.add(int(val))
         caps.enable_modes = sorted(enable_modes) if enable_modes else [1]
+        self._caps_cache[stable_id] = caps
         return caps
 
     async def list_fan_inputs(self, stable_id: str) -> list[FanInputInfo]:
@@ -155,39 +185,36 @@ class HwmonBackend(HardwareBackend):
     async def read_rpm(self, stable_id: str, attr: str) -> Optional[RpmReading]:
         path = self._get_path(stable_id)
         if path is None: return None
-        val = _read_attr(path / f"{attr}_input")
+        val = _to_int(_read_attr(path / f"{attr}_input"))
         if val is None: return None
         label = _read_attr(path / f"{attr}_label") or attr
-        return RpmReading(attr=attr, value=int(val), label=label)
+        return RpmReading(attr=attr, value=val, label=label)
 
     async def read_pwm(self, stable_id: str, attr: str) -> PwmReading:
         path = self._get_path(stable_id)
-        caps = await self.controller_capabilities(stable_id)
         if path is None:
             return PwmReading(attr=attr, value_pct=0.0, raw_value=0, enable_mode=0)
-        raw_str = _read_attr(path / attr)
-        raw = int(raw_str) if raw_str else 0
-        enable_str = _read_attr(path / f"{attr}_enable")
-        enable = int(enable_str) if enable_str else 0
-        pct = self.raw_to_pct(raw, caps.pwm_min, caps.pwm_max)
+        lo, hi = await self._pwm_range(stable_id)
+        raw = _to_int(_read_attr(path / attr)) or 0
+        enable = _to_int(_read_attr(path / f"{attr}_enable")) or 0
+        pct = self.raw_to_pct(raw, lo, hi)
         return PwmReading(attr=attr, value_pct=pct, raw_value=raw, enable_mode=enable)
 
     async def read_pwm_enable(self, stable_id: str, attr: str) -> int:
         path = self._get_path(stable_id)
         if path is None: return 0
-        val = _read_attr(path / f"{attr}_enable")
-        return int(val) if val else 0
+        return _to_int(_read_attr(path / f"{attr}_enable")) or 0
 
     async def read_temperature(self, stable_id: str, attr: str) -> Optional[TempReading]:
         path = self._get_path(stable_id)
         if path is None: return None
-        val = _read_attr(path / f"{attr}_input")
+        val = _to_int(_read_attr(path / f"{attr}_input"))
         if val is None: return None
         label = _read_attr(path / f"{attr}_label") or attr
         ctrl_name = _read_attr(path / "name") or ""
         return TempReading(
             sensor_attr=attr, label=label,
-            mdeg=int(val), category=_classify_temp(label, ctrl_name),
+            mdeg=val, category=_classify_temp(label, ctrl_name),
         )
 
     async def read_all_temperatures(self, stable_id: str) -> list[TempReading]:
@@ -200,9 +227,9 @@ class HwmonBackend(HardwareBackend):
 
     async def write_pwm(self, stable_id: str, attr: str, value_pct: float) -> None:
         path = self._get_path(stable_id)
-        caps = await self.controller_capabilities(stable_id)
         if path is None: raise FileNotFoundError(f"Controller {stable_id} not found")
-        raw = self.pct_to_raw(value_pct, caps.pwm_min, caps.pwm_max)
+        lo, hi = await self._pwm_range(stable_id)
+        raw = self.pct_to_raw(value_pct, lo, hi)
         (path / attr).write_text(str(raw))
 
     async def write_pwm_enable(self, stable_id: str, attr: str, mode: int) -> None:

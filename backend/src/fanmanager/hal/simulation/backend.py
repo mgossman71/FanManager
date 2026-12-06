@@ -7,8 +7,7 @@ from typing import Optional
 
 from fanmanager.hal.base import (
     ControllerCapabilities, ControllerInfo, FanInputInfo, HardwareBackend,
-    PwmOutputInfo, PwmReading, RpmReading, SensorCategory,
-    TempReading, TempSensorInfo,
+    PwmOutputInfo, PwmReading, RpmReading, TempReading, TempSensorInfo,
 )
 from fanmanager.hal.hwmon.backend import _classify_temp, _read_attr
 
@@ -134,8 +133,8 @@ class SimulationBackend(HardwareBackend):
     async def read_temperature(self, stable_id: str, attr: str) -> Optional[TempReading]:
         path = self._get_path(stable_id)
         if path is None: return None
-        val = _read_attr(path / f"{attr}_input")
-        if val is None: return None
+        val = self._read_overlay_or_file(stable_id, path, f"{attr}_input")
+        if val is None or val == "MISSING": return None
         label = _read_attr(path / f"{attr}_label") or attr
         ctrl_name = _read_attr(path / "name") or ""
         return TempReading(
@@ -158,6 +157,11 @@ class SimulationBackend(HardwareBackend):
 
     async def write_pwm_enable(self, stable_id: str, attr: str, mode: int) -> None:
         self._overlay.setdefault(stable_id, {})[f"{attr}_enable"] = mode
+
+    def set_value(self, stable_id: str, attr: str, value) -> None:
+        """For tests: override any attribute (e.g. "temp1_input", "fan1_input").
+        Use the string "MISSING" to simulate a sensor that fails to read."""
+        self._overlay.setdefault(stable_id, {})[attr] = value
 
     def get_overlay(self) -> dict[str, dict[str, int]]:
         """For tests: inspect what was written."""

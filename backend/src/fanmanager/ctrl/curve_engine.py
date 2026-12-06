@@ -1,191 +1,226 @@
 """Fan curve evaluation engine — runs inside fanmanager-ctrl.
-Reads temperatures, evaluates curves, writes PWM values.
+
+Reads temperatures, evaluates curves and asks the daemon to write PWM. The
+engine never touches sysfs writes directly: every write goes through the
+``writer`` callback (ControlDaemon.write_manual) so enable-mode ordering,
+min/max clamping and restore bookkeeping live in exactly one place.
 """
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import os
 import time
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Optional
 
-import aiosqlite
-
-from fanmanager.hal.base import HardwareBackend
+from fanmanager.ctrl.channels import ChannelConfig, CurveConfig, CurvePoint
+from fanmanager.hal.base import HardwareBackend, SensorCategory, TempReading
 
 logger = logging.getLogger(__name__)
 
+# Readings outside this window are treated as invalid (e.g. nct6798 PCH_* = 0,
+# or a disconnected thermistor reading -55 / 127).
+VALID_TEMP_MIN_C = 1.0
+VALID_TEMP_MAX_C = 125.0
 
-@dataclass
-class CurvePoint:
-    temp: float
-    pwm_pct: float
-
-
-@dataclass
-class ManagedChannel:
-    """A fan channel under curve/automatic control."""
-    channel_id: str
-    controller_id: str
-    pwm_attr: str
-    control_mode: str  # 'auto' | 'manual' | 'curve'
-    min_pwm_pct: float = 20.0
-    max_pwm_pct: float = 100.0
-    curve_points: list[CurvePoint] = field(default_factory=list)
-    temp_sources: list[str] = field(default_factory=list)  # e.g. "cpu_package", "motherboard"
-    temp_agg: str = "max"
-    hysteresis: float = 0.5
-    ramp_up_rate: float = 5.0   # % per second
-    ramp_down_rate: float = 2.0  # % per second
-    emergency_temp: float = 95.0
-    emergency_pwm: float = 100.0
-    original_enable: int = 5
-    last_pwm_pct: float = 0.0
-    current_pwm_pct: float = 0.0
+Writer = Callable[[ChannelConfig, float], Awaitable[None]]
 
 
 def interpolate(points: list[CurvePoint], temp: float) -> float:
-    """Linear interpolation between curve points."""
+    """Linear interpolation between curve points (clamped at both ends)."""
     if not points:
-        return 50.0
-    points_sorted = sorted(points, key=lambda p: p.temp)
-    if temp <= points_sorted[0].temp:
-        return points_sorted[0].pwm_pct
-    if temp >= points_sorted[-1].temp:
-        return points_sorted[-1].pwm_pct
-    for i in range(len(points_sorted) - 1):
-        p1, p2 = points_sorted[i], points_sorted[i + 1]
+        return 100.0  # no curve defined -> fail safe
+    pts = sorted(points, key=lambda p: p.temp)
+    if temp <= pts[0].temp:
+        return pts[0].pwm_pct
+    if temp >= pts[-1].temp:
+        return pts[-1].pwm_pct
+    for p1, p2 in zip(pts, pts[1:]):
         if p1.temp <= temp <= p2.temp:
-            ratio = (temp - p1.temp) / (p2.temp - p1.temp) if p2.temp != p1.temp else 0
+            if p2.temp == p1.temp:
+                return p2.pwm_pct
+            ratio = (temp - p1.temp) / (p2.temp - p1.temp)
             return p1.pwm_pct + ratio * (p2.pwm_pct - p1.pwm_pct)
-    return points_sorted[-1].pwm_pct
+    return pts[-1].pwm_pct
+
+
+def valid_temp(t: TempReading) -> bool:
+    c = t.mdeg / 1000.0
+    return VALID_TEMP_MIN_C <= c <= VALID_TEMP_MAX_C
+
+
+def select_temps(curve: CurveConfig, temps: list[TempReading]) -> tuple[list[float], bool]:
+    """Pick the readings a curve is driven by.
+
+    Returns (celsius_values, used_fallback). Sources match sensor labels
+    case-insensitively. If none of the configured labels exist on this host
+    the CPU-category sensors are used instead (and flagged), so a curve copied
+    from another machine still tracks *something* rather than pinning 100%.
+    """
+    wanted = {s.lower() for s in curve.temp_sources}
+    good = [t for t in temps if valid_temp(t)]
+    picked = [t.mdeg / 1000.0 for t in good if t.label.lower() in wanted]
+    if picked:
+        return picked, False
+    cpu = [t.mdeg / 1000.0 for t in good
+           if t.category in (SensorCategory.CPU, SensorCategory.CORE)]
+    return cpu, True
+
+
+@dataclass
+class CurveState:
+    config: ChannelConfig
+    current_pct: Optional[float] = None   # None until seeded from hardware
+    target_pct: Optional[float] = None    # where the ramp is heading
+    ref_temp: Optional[float] = None      # temp when target was last raised/lowered
+    last_eval: float = 0.0
+    last_temp: Optional[float] = None
+    status: str = "pending"               # ok | fallback_sources | failsafe_no_temps | over_temp
 
 
 class CurveEngine:
-    def __init__(self, backend: HardwareBackend):
+    def __init__(self, backend: HardwareBackend, writer: Writer,
+                 paused: Callable[[], bool] = lambda: False,
+                 blocked: Callable[[tuple[str, str]], bool] = lambda key: False,
+                 interval: float = 2.0):
         self._backend = backend
-        self._channels: dict[str, ManagedChannel] = {}
+        self._writer = writer
+        self._paused = paused
+        self._blocked = blocked
+        self._interval = interval
+        self._states: dict[str, CurveState] = {}
         self._running = False
-        self._interval = 2.0
+
+    # -- configuration -----------------------------------------------------
+
+    def set_channels(self, channels: list[ChannelConfig]) -> None:
+        """Replace the managed set, keeping runtime state for unchanged ids."""
+        new: dict[str, CurveState] = {}
+        for ch in channels:
+            prev = self._states.get(ch.id)
+            if prev is not None:
+                prev.config = ch
+                new[ch.id] = prev
+            else:
+                new[ch.id] = CurveState(config=ch)
+        self._states = new
+        logger.info("Curve engine managing %d channel(s)", len(new))
+
+    def managed_ids(self) -> set[str]:
+        return set(self._states)
+
+    def status(self) -> dict[str, dict]:
+        return {
+            cid: {"pwm_pct": s.current_pct, "temp": s.last_temp, "status": s.status}
+            for cid, s in self._states.items()
+        }
+
+    # -- loop --------------------------------------------------------------
 
     def stop(self) -> None:
         self._running = False
 
-    async def load_channels(self, db_path: str) -> None:
-        """Load fan channel configs from SQLite."""
-        if not os.path.exists(db_path):
-            return
-        try:
-            async with aiosqlite.connect(db_path) as db:
-                db.row_factory = aiosqlite.Row
-                async with db.execute("""
-                    SELECT fc.*, fc.curve_id,
-                           fc.temp_sources, fc.curve_points
-                    FROM fan_channels fc
-                    WHERE fc.control_mode = 'curve'
-                """) as cursor:
-                    async for row in cursor:
-                        ch = self._row_to_channel(row)
-                        if ch:
-                            self._channels[ch.channel_id] = ch
-            logger.info("Curve engine loaded %d curve-managed channels", len(self._channels))
-        except Exception:
-            logger.warning("Could not load channels from DB (may not exist yet)")
-
-
     async def run(self) -> None:
-        """Main evaluation loop."""
         self._running = True
         while self._running:
             try:
-                await self._evaluate_all()
+                await self.evaluate_all()
             except Exception:
                 logger.exception("Curve evaluation error")
             await asyncio.sleep(self._interval)
 
-    async def _evaluate_all(self) -> None:
-        for ch in self._channels.values():
-            if ch.control_mode != "curve":
+    async def read_all_temps(self) -> list[TempReading]:
+        temps: list[TempReading] = []
+        for ctrl in await self._backend.discover_controllers():
+            try:
+                temps.extend(await self._backend.read_all_temperatures(ctrl.stable_id))
+            except Exception:
+                logger.exception("Failed reading temps from %s", ctrl.name)
+        return temps
+
+    async def evaluate_all(self, now: Optional[float] = None) -> None:
+        if not self._states or self._paused():
+            return
+        temps = await self.read_all_temps()
+        now = time.monotonic() if now is None else now
+        for state in list(self._states.values()):
+            if self._blocked(state.config.key):
                 continue
             try:
-                await self._evaluate_channel(ch)
+                await self._evaluate(state, temps, now)
             except Exception:
-                logger.exception("Error evaluating channel %s", ch.channel_id)
+                logger.exception("Error evaluating channel %s", state.config.id)
 
-    async def _evaluate_channel(self, ch: ManagedChannel) -> None:
-        # Gather temperatures
-        temps = await self._gather_temps(ch)
-        if not temps:
-            logger.warning("No temps for channel %s, skipping", ch.channel_id)
+    async def _evaluate(self, st: CurveState, temps: list[TempReading], now: float) -> None:
+        ch = st.config
+        curve = ch.curve
+        if curve is None:
             return
 
-        # Check emergency
-        max_temp = max(t[1] for t in temps)
-        if max_temp >= ch.emergency_temp:
-            target = ch.emergency_pwm
-            await self._write_pwm(ch, target)
-            logger.warning("EMERGENCY: channel %s at %.0f%% (temp %.1f°C)",
-                           ch.channel_id, target, max_temp)
-            return
+        if st.current_pct is None:
+            reading = await self._backend.read_pwm(ch.controller_id, ch.pwm_attr)
+            st.current_pct = reading.value_pct
+            st.last_eval = now
 
-        # Aggregate
-        aggregated = self._aggregate(temps, ch.temp_agg)
+        dt = max(0.0, now - st.last_eval) or self._interval
+        st.last_eval = now
 
-        # Interpolate
-        target = interpolate(ch.curve_points, aggregated)
-
-        # Hysteresis: don't change if within dead band
-        if abs(target - ch.last_pwm_pct) < ch.hysteresis:
-            return
-
-        # Ramp rate limiting
-        target = self._apply_ramp(target, ch.current_pwm_pct, ch)
-
-        # Clamp to min/max
-        target = max(ch.min_pwm_pct, min(ch.max_pwm_pct, target))
-
-        await self._write_pwm(ch, target)
-        ch.last_pwm_pct = target
-
-    async def _gather_temps(self, ch: ManagedChannel) -> list[tuple[str, float]]:
-        """Return list of (sensor_attr, temp_celsius) for configured sources."""
-        controllers = await self._backend.discover_controllers()
-        readings: list[tuple[str, float]] = []
-        for ctrl in controllers:
-            temps = await self._backend.read_all_temperatures(ctrl.stable_id)
-            for t in temps:
-                if t.label.lower() in [s.lower() for s in ch.temp_sources]:
-                    readings.append((t.label, t.mdeg / 1000.0))
-        return readings
-
-    def _aggregate(self, temps: list[tuple[str, float]], method: str) -> float:
-        values = [t for _, t in temps]
+        values, fallback = select_temps(curve, temps)
         if not values:
-            return 0.0
-        if method == "max":
-            return max(values)
-        if method == "avg":
-            return sum(values) / len(values)
-        return max(values)
+            # Fail safe: never leave a fan parked at a low speed with no sensor.
+            if st.status != "failsafe_no_temps":
+                logger.error("Channel %s (%s): no valid temperature sources -> %.0f%%",
+                             ch.id, ch.pwm_attr, curve.emergency_pwm)
+            st.status = "failsafe_no_temps"
+            st.last_temp = None
+            st.target_pct, st.ref_temp = curve.emergency_pwm, None
+            await self._set(st, max(curve.emergency_pwm, ch.min_pwm_pct), ramp=False)
+            return
 
-    def _apply_ramp(self, target: float, current: float, ch: ManagedChannel) -> float:
-        diff = target - current
+        agg = sum(values) / len(values) if curve.temp_agg == "avg" else max(values)
+        st.last_temp = agg
+
+        if max(values) >= curve.emergency_temp:
+            if st.status != "over_temp":
+                logger.warning("Channel %s (%s): %.1f°C >= %.1f°C -> %.0f%%",
+                               ch.id, ch.pwm_attr, max(values), curve.emergency_temp,
+                               curve.emergency_pwm)
+            st.status = "over_temp"
+            st.target_pct, st.ref_temp = curve.emergency_pwm, agg
+            await self._set(st, curve.emergency_pwm, ramp=False)
+            return
+
+        if fallback and st.status != "fallback_sources":
+            logger.warning("Channel %s: none of %s found; using CPU temps",
+                           ch.id, curve.temp_sources)
+        st.status = "fallback_sources" if fallback else "ok"
+
+        target = ch.clamp(max(interpolate(curve.points, agg), curve.min_pwm_pct))
+
+        # Temperature hysteresis gates the *target*: it may rise at once, but
+        # only falls after the temp drops `hysteresis` degrees below the temp
+        # that set it. (The ramp then proceeds toward the target regardless.)
+        if st.target_pct is None or target >= st.target_pct or st.ref_temp is None \
+                or agg <= st.ref_temp - curve.hysteresis:
+            if st.target_pct is None or abs(target - st.target_pct) > 1e-9:
+                st.ref_temp = agg
+            st.target_pct = target
+        target = ch.clamp(st.target_pct)
+
+        # Ramp limiting.
+        diff = target - st.current_pct
         if diff > 0:
-            max_change = ch.ramp_up_rate * self._interval
-            return current + min(diff, max_change)
+            step = min(diff, curve.ramp_up_rate * dt)
         else:
-            max_change = ch.ramp_down_rate * self._interval
-            return current + max(diff, -max_change)
+            step = max(diff, -curve.ramp_down_rate * dt)
+        new = ch.clamp(st.current_pct + step)
+        await self._set(st, new, ramp=True)
 
-    async def _write_pwm(self, ch: ManagedChannel, value_pct: float) -> None:
-        # Safety: never write 0 to what looks like a CPU fan
-        if value_pct <= 0 and "cpu" in ch.pwm_attr.lower():
-            value_pct = ch.min_pwm_pct
-        await self._backend.write_pwm(ch.controller_id, ch.pwm_attr, value_pct)
-        # Ensure PWM is in manual mode for curve control
-        current_enable = await self._backend.read_pwm_enable(ch.controller_id, ch.pwm_attr)
-        if current_enable != 1:
-            await self._backend.write_pwm_enable(ch.controller_id, ch.pwm_attr, 1)
-        ch.current_pwm_pct = value_pct
+    async def _set(self, st: CurveState, pct: float, ramp: bool) -> None:
+        # Callers clamp: normal operation honours min/max, while over-temp and
+        # fail-safe deliberately ignore a user max (the writer still enforces min).
+        pct = max(0.0, min(100.0, pct))
+        changed = st.current_pct is None or abs(pct - st.current_pct) >= 0.5
+        if changed or st.status in ("failsafe_no_temps", "over_temp"):
+            await self._writer(st.config, pct)
+            st.current_pct = pct

@@ -1,5 +1,4 @@
 """Tests for fan curve interpolation and evaluation."""
-import pytest
 from fanmanager.ctrl.curve_engine import CurvePoint, interpolate
 
 
@@ -35,8 +34,9 @@ class TestInterpolate:
         assert interpolate(points, 40) == 35.0
         assert interpolate(points, 65) == 70.0
 
-    def test_empty_points(self):
-        assert interpolate([], 50) == 50.0
+    def test_empty_points_fail_safe(self):
+        # No curve defined must never mean "slow": fail safe to full speed.
+        assert interpolate([], 50) == 100.0
 
     def test_unsorted_input(self):
         points = [CurvePoint(temp=70, pwm_pct=80), CurvePoint(temp=30, pwm_pct=20)]

@@ -3,7 +3,6 @@ import asyncio
 import logging
 import os
 import signal
-import sys
 from pathlib import Path
 
 from fanmanager.ctrl.main import ControlDaemon
@@ -31,19 +30,17 @@ async def main() -> None:
 
     daemon = ControlDaemon(backend, socket_path=socket_path, db_path=db_path, sim_mode=sim_mode)
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
 
-    def _signal_handler(sig, frame):
-        print("\nShutting down...")
-        stop.set()
-
-    signal.signal(signal.SIGTERM, _signal_handler)
-    signal.signal(signal.SIGINT, _signal_handler)
-
-    await daemon.start()
-    await stop.wait()
-    await daemon.stop()
+    try:
+        await daemon.start()
+        await stop.wait()
+    finally:
+        # Always hand fans back to firmware, even if start() half-failed.
+        await daemon.stop()
 
 
 if __name__ == "__main__":

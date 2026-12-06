@@ -18,6 +18,7 @@ class IpcServer:
         self._path = socket_path
         self._handler = handler
         self._server: asyncio.Server | None = None
+        self._writers: set[asyncio.StreamWriter] = set()
 
     async def start(self) -> None:
         self._server = await asyncio.start_unix_server(
@@ -31,14 +32,25 @@ class IpcServer:
         logger.info("IPC server listening on %s", self._path)
 
     async def stop(self) -> None:
+        """Stop accepting and drop live clients. Since Python 3.12,
+        Server.wait_closed() waits for every connection to finish -- and the
+        web process keeps one open forever -- so close them ourselves and bound
+        the wait. Otherwise daemon shutdown (and the fan restore that follows
+        it) would hang until systemd SIGKILLs us."""
         if self._server:
             self._server.close()
-            await self._server.wait_closed()
+            for w in list(self._writers):
+                w.close()
+            try:
+                await asyncio.wait_for(self._server.wait_closed(), 3)
+            except asyncio.TimeoutError:
+                logger.warning("IPC server did not close cleanly")
 
     async def _handle_client(self, reader: asyncio.StreamReader,
                               writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername") or "unknown"
         logger.debug("IPC client connected: %s", peer)
+        self._writers.add(writer)
         try:
             while True:
                 line = await reader.readline()
@@ -59,7 +71,10 @@ class IpcServer:
                 await writer.drain()
         except asyncio.CancelledError:
             pass
+        except (ConnectionError, OSError):
+            pass
         finally:
+            self._writers.discard(writer)
             writer.close()
             try:
                 await writer.wait_closed()

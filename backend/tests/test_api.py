@@ -1,71 +1,19 @@
 """End-to-end API integration tests using the simulation backend."""
-import os
 from pathlib import Path
 
 import pytest
-from asgi_lifespan import LifespanManager
-from httpx import ASGITransport, AsyncClient
 
-from fanmanager.hal.simulation.backend import SimulationBackend
-import fanmanager.web.app as appmod
-from fanmanager.web.app import create_app
-from fanmanager.web.config import Settings
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pve4"
 
 
 @pytest.fixture
 async def client(tmp_path):
-    """Web app wired directly to a simulation HAL (no separate ctrl daemon)."""
-    db_path = str(tmp_path / "test.db")
-    socket_path = str(tmp_path / "ctrl.sock")
-    settings = Settings(db_path=db_path, ctrl_socket=socket_path, port=0)
-    app = create_app(settings)
-
-    # Stub the ctrl client with an in-process simulation
-    from fanmanager.ipc import client as client_mod
-
-    class SimCtrlClient:
-        def __init__(self):
-            self.backend = SimulationBackend(FIXTURES)
-
-        async def connect(self): pass
-        async def disconnect(self): pass
-
-        async def call(self, method: str, params: dict | None = None) -> object:
-            from fanmanager.hal.base import HardwareBackend
-            p = params or {}
-            if method == "hal.discover_controllers":
-                return [vars(c) for c in await self.backend.discover_controllers()]
-            if method == "hal.controller_capabilities":
-                return vars(await self.backend.controller_capabilities(p["stable_id"]))
-            if method == "hal.list_pwm_outputs":
-                return [vars(x) for x in await self.backend.list_pwm_outputs(p["stable_id"])]
-            if method == "hal.list_fan_inputs":
-                return [vars(x) for x in await self.backend.list_fan_inputs(p["stable_id"])]
-            if method == "hal.read_all_temperatures":
-                return [vars(t) for t in await self.backend.read_all_temperatures(p["stable_id"])]
-            if method == "hal.read_pwm":
-                return vars(await self.backend.read_pwm(p["stable_id"], p["attr"]))
-            if method == "hal.write_pwm":
-                await self.backend.write_pwm(p["stable_id"], p["attr"], p["value_pct"]); return {"ok": True}
-            if method == "hal.write_pwm_enable":
-                await self.backend.write_pwm_enable(p["stable_id"], p["attr"], p["mode"]); return {"ok": True}
-            if method == "safety.status":
-                return {"emergency_active": False, "sensor_failures": [], "conflicts_detected": []}
-            if method == "health.ping":
-                return {"status": "ok"}
-            raise ValueError(f"Unstubbed method {method}")
-
-    # Patch the client used at startup
-    orig = appmod.CtrlClient
-    appmod.CtrlClient = lambda *a, **k: SimCtrlClient()
-    try:
-        async with LifespanManager(app):
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-                yield c
-    finally:
-        appmod.CtrlClient = orig
+    """Authenticated client against the real web app + an in-process ctrl daemon
+    on the synthetic pve4 fixture (no channels synced yet)."""
+    from conftest import FIXTURES, make_harness
+    async with make_harness(tmp_path, FIXTURES, sync=False) as h:
+        yield h.http
 
 
 class TestHealth:
@@ -154,9 +102,14 @@ class TestProfiles:
 
 class TestAuth:
     async def test_login(self, client):
-        r = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"})
+        from conftest import TEST_PASSWORD
+        r = await client.post("/api/v1/auth/login", json={"username": "admin", "password": TEST_PASSWORD})
         assert r.status_code == 200
         assert "token" in r.json()
+
+    async def test_default_admin_admin_no_longer_works(self, client):
+        r = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"})
+        assert r.status_code == 401
 
     async def test_bad_login(self, client):
         r = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "wrong"})

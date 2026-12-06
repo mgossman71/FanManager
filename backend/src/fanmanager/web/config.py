@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     ctrl_socket: str = "/run/fanmanager/ctrl.sock"
     jwt_secret: str = "change-me-in-production"
     jwt_algorithm: str = "HS256"
+    admin_username: str = "admin"
+    admin_password_hash: str = ""   # set with fanmanager-passwd
     static_dir: str = ""  # absolute path to built frontend; empty = dev fallback
     sim_mode: bool = False
     sim_fixture_dir: str = ""

@@ -20,6 +20,9 @@ dependencies = [
     "aiofiles>=23.2.0",
 ]
 
+[project.scripts]
+fanmanager-passwd = "fanmanager.web.passwd:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=7.4.0",

@@ -47,7 +47,7 @@ async def create_curve(body: FanCurveCreate, request: Request):
             "INSERT INTO fan_curves (id,name,points,temp_agg,temp_sources,hysteresis,"
             "ramp_up_rate,ramp_down_rate,min_pwm_pct,emergency_temp,emergency_pwm,"
             "is_builtin,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (cid, body.name, json.dumps([p.model_dump() for p in body.points]),
+            (cid, body.name, json.dumps([p.model_dump(by_alias=True) for p in body.points]),
              body.temp_agg, json.dumps(body.temp_sources), body.hysteresis,
              body.ramp_up_rate, body.ramp_down_rate, body.min_pwm_pct,
              body.emergency_temp, body.emergency_pwm, 0, now, now),
@@ -79,7 +79,9 @@ async def update_curve(curve_id: str, body: FanCurveUpdate, request: Request):
     from fanmanager.web.db.database import get_db
     updates = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     if "points" in updates:
-        updates["points"] = json.dumps([p if isinstance(p, dict) else p.model_dump() for p in updates["points"]])
+        updates["points"] = json.dumps([
+            {"temp": p["temp"], "pwm": p.get("pwm", p.get("pwm_pct"))} if isinstance(p, dict)
+            else p.model_dump(by_alias=True) for p in updates["points"]])
     if "temp_sources" in updates:
         updates["temp_sources"] = json.dumps(updates["temp_sources"])
     if not updates:
@@ -95,6 +97,14 @@ async def update_curve(curve_id: str, body: FanCurveUpdate, request: Request):
             row = await cur.fetchone()
         if not row:
             raise HTTPException(404, "Curve not found")
+        async with db.execute(
+            "SELECT 1 FROM fan_channels WHERE curve_id=? AND control_mode='curve' LIMIT 1",
+            (curve_id,),
+        ) as cur:
+            in_use = await cur.fetchone() is not None
+        if in_use:
+            # Live channels pick up the edited curve immediately.
+            await request.app.state.ctrl_client.call("channels.apply")
         return _curve_row_to_out(row)
     finally:
         await db.close()

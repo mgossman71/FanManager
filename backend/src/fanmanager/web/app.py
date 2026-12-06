@@ -6,18 +6,20 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from fanmanager.ipc.client import CtrlClient
-from fanmanager.web.auth import AuthManager
+from fanmanager.ipc.client import CtrlClient, CtrlError, CtrlUnavailable
+from fanmanager.web.auth import AuthManager, require_user
 from fanmanager.web.config import Settings
 from fanmanager.web.db.database import init_db
 from fanmanager.web.db.seed import seed_builtins
 from fanmanager.web.schemas.models import LoginRequest, LoginResponse
 
 logger = logging.getLogger("fanmanager.web")
+
+WS_INTERVAL_S = 2.0
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -28,24 +30,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # Startup
         await init_db(settings.db_path)
         await seed_builtins(settings.db_path)
 
-        # Connect to control daemon
         client = CtrlClient(settings.ctrl_socket)
         try:
             await client.connect()
             logger.info("Connected to control daemon")
         except Exception:
-            logger.warning("Could not connect to control daemon (may not be running)")
+            logger.warning("Control daemon not reachable yet; will retry on demand")
         app.state.ctrl_client = client
-        app.state.settings = settings
-        app.state.auth = AuthManager(settings.jwt_secret, settings.jwt_algorithm)
-
+        # Pick up the (possibly migrated) DB on startup.
+        try:
+            await client.call("channels.apply")
+        except Exception:
+            pass
         yield
-
-        # Shutdown
         await client.disconnect()
 
     app = FastAPI(
@@ -55,17 +55,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+    # Set before startup so tests and dependencies can rely on them.
+    app.state.settings = settings
+    app.state.auth = AuthManager(
+        settings.jwt_secret, settings.jwt_algorithm,
+        username=settings.admin_username, password_hash=settings.admin_password_hash,
     )
+    # No CORS middleware: the SPA is served from this same origin (and the Vite
+    # dev server proxies /api), so cross-origin access is deliberately denied.
 
-    # Register API routes
-    from fanmanager.web.routes.health import router as health_router
+    @app.exception_handler(CtrlUnavailable)
+    async def _ctrl_unavailable(request: Request, exc: CtrlUnavailable):
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    @app.exception_handler(CtrlError)
+    async def _ctrl_error(request: Request, exc: CtrlError):
+        # -32602 = rejected params (e.g. emergency active, already identifying).
+        code = 409 if exc.code == -32602 else 502
+        return JSONResponse(status_code=code, content={"detail": exc.message})
+
+    from fanmanager.web.routes.health import router as health_router, system_router
     from fanmanager.web.routes.hardware import router as hw_router
     from fanmanager.web.routes.fans import router as fans_router
     from fanmanager.web.routes.curves import router as curves_router
@@ -74,44 +83,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from fanmanager.web.routes.safety import router as safety_router
     from fanmanager.web.routes.sensors import router as sensors_router
 
-    app.include_router(health_router)
-    app.include_router(hw_router)
-    app.include_router(fans_router)
-    app.include_router(curves_router)
-    app.include_router(profiles_router)
-    app.include_router(id_router)
-    app.include_router(safety_router)
-    app.include_router(sensors_router)
+    app.include_router(health_router)  # unauthenticated liveness probe
+    protected = [Depends(require_user)]
+    for r in (system_router, hw_router, fans_router, curves_router, profiles_router,
+              id_router, safety_router, sensors_router):
+        app.include_router(r, dependencies=protected)
 
-    # Auth endpoints
     @app.post("/api/v1/auth/login", response_model=LoginResponse)
     async def login(body: LoginRequest):
-        if not app.state.auth.verify_password(body.username, body.password):
-            from fastapi import HTTPException
+        auth: AuthManager = app.state.auth
+        if not auth.configured:
+            raise HTTPException(503, "No admin password set. On the host run: fanmanager-passwd")
+        if not auth.verify_password(body.username, body.password):
+            await asyncio.sleep(0.5)  # blunt brute-forcing
             raise HTTPException(401, "Invalid credentials")
-        return LoginResponse(token=app.state.auth.create_token(body.username))
+        return LoginResponse(token=auth.create_token(body.username))
 
-    # WebSocket for live updates.
-    # NOTE: WebSocket/WebSocketDisconnect are imported at module top so the
-    # `websocket: WebSocket` annotation resolves under `from __future__ import
-    # annotations`; a function-local import leaves it an unresolved forward
-    # reference and FastAPI wrongly treats the param as a required query arg,
-    # rejecting every upgrade with HTTP 403 before accept().
+    @app.get("/api/v1/auth/me")
+    async def me(user: str = Depends(require_user)):
+        return {"username": user}
+
+    # NOTE: WebSocket is imported at module top so the annotation resolves under
+    # `from __future__ import annotations` (otherwise FastAPI 403s every upgrade).
     @app.websocket("/api/v1/ws")
     async def ws_endpoint(websocket: WebSocket):
+        token = websocket.query_params.get("token", "")
+        try:
+            websocket.app.state.auth.verify_token(token)
+        except HTTPException:
+            await websocket.close(code=4401)  # app-defined: unauthorized
+            return
         await websocket.accept()
         try:
             while True:
-                # Send fan + sensor data every 2 seconds
                 data = await gather_live_data(websocket.app.state)
                 await websocket.send_json(data)
-                await asyncio.sleep(2)
+                await asyncio.sleep(WS_INTERVAL_S)
         except WebSocketDisconnect:
             pass
 
-    # Serve frontend static files.
-    # Use the configured path when installed (e.g. /opt/fanmanager/frontend);
-    # otherwise fall back to the repo layout (repo/frontend/dist) for dev.
     if settings.static_dir:
         static_dir = Path(settings.static_dir)
     else:
@@ -123,59 +133,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 async def gather_live_data(state) -> dict:
-    """Gather fan + temperature data for the WebSocket push.
+    """Build one WebSocket frame: DB channel config merged with live hardware.
 
-    Fan rows come from the DB (the *configuration*), but the DB snapshot
-    columns current_rpm/current_pwm_pct are never written by anything, so the
-    live RPM and PWM are read from the control daemon (which owns the hardware)
-    over IPC and merged into each row. Kept at module scope so it is unit
-    testable without running the HTTP/WS server.
+    One ``status.live`` IPC round-trip returns every RPM, PWM, temperature,
+    the safety state, curve-engine status and active identification sessions.
+    Kept at module scope so it is unit testable without a server.
     """
-    result: dict = {"fans": [], "temps": [], "status": {}}
+    result: dict = {"fans": [], "temps": [], "status": {}, "rpms": [],
+                    "identification": [], "ctrl_connected": False}
     try:
         from fanmanager.web.db.database import get_db
         db = await get_db(state.settings.db_path)
         try:
             async with db.execute("SELECT * FROM fan_channels ORDER BY sort_order") as cur:
-                fans = await cur.fetchall()
-            result["fans"] = [dict(f) for f in fans]
+                result["fans"] = [dict(f) for f in await cur.fetchall()]
         finally:
             await db.close()
     except Exception:
-        pass
+        logger.exception("live feed: DB read failed")
 
     client = getattr(state, "ctrl_client", None)
-
-    # Live RPM + PWM per channel, read from hardware via the ctrl daemon.
-    if client is not None:
-        for fan in result["fans"]:
-            sid = fan.get("controller_id")
-            rpm_attr = fan.get("rpm_attr")
-            pwm_attr = fan.get("pwm_attr")
-            if sid and rpm_attr:
-                try:
-                    r = await client.call("hal.read_rpm", {"stable_id": sid, "attr": rpm_attr})
-                    fan["current_rpm"] = (r or {}).get("value")
-                except Exception:
-                    pass
-            if sid and pwm_attr:
-                try:
-                    p = await client.call("hal.read_pwm", {"stable_id": sid, "attr": pwm_attr})
-                    if p:
-                        fan["current_pwm_pct"] = p.get("value_pct")
-                        fan["pwm_enable"] = p.get("enable_mode")
-                except Exception:
-                    pass
-
+    if client is None:
+        return result
     try:
-        if client is not None:
-            controllers = await client.call("hal.discover_controllers")
-            for ctrl in controllers:
-                temps = await client.call("hal.read_all_temperatures",
-                                          {"stable_id": ctrl["stable_id"]})
-                for t in temps:
-                    t["controller_name"] = ctrl["name"]
-                result["temps"].extend(temps)
+        live = await client.call("status.live")
     except Exception:
-        pass
+        return result
+
+    result["ctrl_connected"] = True
+    result["temps"] = live.get("temps", [])
+    result["status"] = live.get("safety", {})
+    result["identification"] = live.get("identification", [])
+    curves = live.get("curves", {})
+    rpm: dict[tuple, int | None] = {}
+    pwm: dict[tuple, dict] = {}
+    for ctrl in live.get("controllers", []):
+        sid = ctrl["stable_id"]
+        for f in ctrl.get("fans", []):
+            rpm[(sid, f["attr"])] = f.get("rpm")
+            result["rpms"].append({"controller_id": sid, "controller_name": ctrl["name"], **f})
+        for p in ctrl.get("pwms", []):
+            pwm[(sid, p["attr"])] = p
+
+    for fan in result["fans"]:
+        sid = fan.get("controller_id")
+        if fan.get("rpm_attr"):
+            fan["current_rpm"] = rpm.get((sid, fan["rpm_attr"]))
+        p = pwm.get((sid, fan.get("pwm_attr")))
+        if p:
+            fan["current_pwm_pct"] = p.get("pct")
+            fan["pwm_enable"] = p.get("enable")
+        c = curves.get(fan.get("id"))
+        if c:
+            fan["curve_status"] = c.get("status")
+            fan["curve_temp"] = c.get("temp")
     return result

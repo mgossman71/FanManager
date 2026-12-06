@@ -62,8 +62,9 @@ M_LIST_TEMPS = "hal.list_temp_sensors"
 M_READ_RPM = "hal.read_rpm"
 M_READ_PWM = "hal.read_pwm"
 M_READ_PWM_ENABLE = "hal.read_pwm_enable"
-M_WRITE_PWM = "hal.write_pwm"
-M_WRITE_PWM_ENABLE = "hal.write_pwm_enable"
+# NOTE: raw hal.write_pwm / hal.write_pwm_enable are intentionally NOT served
+# over IPC. The web layer changes fans only through channels.apply, so the
+# daemon enforces min/max, emergency and identification locks in one place.
 M_READ_TEMP = "hal.read_temperature"
 M_READ_ALL_TEMPS = "hal.read_all_temperatures"
 M_IDENTIFY_START = "fan.identify_start"
@@ -74,3 +75,5 @@ M_EMERGENCY_ON = "safety.emergency_on"
 M_EMERGENCY_OFF = "safety.emergency_off"
 M_STATUS = "safety.status"
 M_HEALTH = "health.ping"
+M_CHANNELS_APPLY = "channels.apply"
+M_LIVE = "status.live"

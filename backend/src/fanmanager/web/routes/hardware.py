@@ -16,7 +16,6 @@ async def list_controllers(request: Request):
 
 @router.post("/rescan")
 async def rescan(request: Request):
-    import aiosqlite
     from fanmanager.web.db.database import get_db
 
     client = request.app.state.ctrl_client
