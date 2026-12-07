@@ -63,8 +63,8 @@ the web process never touches hardware directly.
 ## Requirements
 
 - **Proxmox VE 8 or 9** (Debian-based, systemd)
-- **Python 3.9+** with the `venv` module (Debian/Proxmox package `python3-venv`). All Python dependencies are installed into an **isolated virtualenv** at `/opt/fanmanager/venv` — nothing is installed into the host's system Python.
-- A Super I/O / `hwmon` driver already loaded on the host (e.g. `nct6775`/`nct6796`/`nct6798`, `coretemp`, `nvme`). FanManager **does not load kernel modules** for you.
+- **Python 3.9+** with `venv`. The installer adds `python3-venv` if it's missing. All Python dependencies go into an **isolated virtualenv** at `/opt/fanmanager/venv`, and nothing is installed into the host's system Python.
+- A fan-controller (`hwmon`) driver for your board. The installer finds and loads the right one (`nct6775`, `it87`, ...) plus the CPU temperature driver, and keeps them loaded at boot. See [Supported hardware](#supported-hardware).
 - **No Node.js/npm on the host** — the dashboard is prebuilt and committed in the repo, so it is served as static files.
 
 ---
@@ -114,34 +114,50 @@ supported but unproven until you've run the checks in `docs/CHECKPOINT.md`
 
 ## Install (on the Proxmox host)
 
+One command, as root, on a fresh server:
+
 ```bash
-git clone https://github.com/mgossman71/FanManager.git
-cd FanManager
-sudo apt-get install -y python3-venv     # the one host package required
-sudo bash scripts/install.sh
+curl -fsSL https://raw.githubusercontent.com/mgossman71/FanManager/main/scripts/bootstrap.sh | sudo bash
 ```
 
-What it does:
-1. Creates the system user `fanmanager` and directories under `/opt/fanmanager`, `/var/lib/fanmanager`, `/etc/fanmanager`, `/run/fanmanager`.
-2. Builds an **isolated virtualenv** at `/opt/fanmanager/venv` and installs the backend + its dependencies there (never into system Python).
-3. Copies the **prebuilt** dashboard from the repo to `/opt/fanmanager/frontend` (no Node/npm on the host).
-4. Writes `/etc/fanmanager/config.env` with a randomly generated JWT secret.
-5. Installs, enables, and starts the `fanmanager-ctrl` and `fanmanager-web` systemd units.
+Or, if you prefer to look at the code first:
 
-> If `python3-venv` is missing, the script prints the `apt-get` command and stops rather than changing your host on its own.
+```bash
+git clone https://github.com/mgossman71/FanManager.git /opt/FanManager
+sudo bash /opt/FanManager/scripts/install.sh
+```
 
-Open the dashboard at **http://&lt;host&gt;:8095** (API docs at `/api/docs`).
+The installer handles every step. Each one checks first and only acts if needed, and it
+asks before changing anything (`--yes` accepts the safe defaults, `--port N` changes the
+web port):
 
-**Login:** user `admin`. The installer generates a random password and prints it once.
-Change or reset it any time with `sudo fanmanager-passwd`, then
-`systemctl restart fanmanager-web`. Every API route and the live WebSocket require login.
+| Step | What it does |
+|---|---|
+| Preflight | root, systemd, Debian/Proxmox |
+| Python | installs `python3-venv` if missing; the app gets its own virtualenv and nothing goes into the system Python |
+| CPU sensor | loads `coretemp` (Intel) or `k10temp` (AMD) and keeps it loaded at boot |
+| Fan chip | tries the known drivers (`nct6775`, `it87`, `f71882fg`, `dell-smm-hwmon`, ...) and keeps the one that exposes your fan headers |
+| Conflicts | offers to disable lm-sensors' `fancontrol` |
+| Port | checks the web port is free |
+| Install | app, dashboard, config, admin password, systemd units |
+| Start | waits until both services are healthy |
+| Self-test | switches one idle fan to manual **at its current speed** and back, proving the BIOS handback works on your board |
+| Summary | dashboard URL, **admin password (shown once)**, warnings, next steps |
 
-To remove everything: `sudo bash scripts/uninstall.sh` (or just `rm -rf /opt/fanmanager`), which deletes the app, its virtualenv, and the dashboard — leaving no system-Python residue.
+The installer never edits kernel boot options. If your board needs one (for example
+`acpi_enforce_resources=lax`), it stops and prints the exact steps.
+
+Then open **http://&lt;host&gt;:8095**, sign in as `admin`, click **Scan Hardware**, and use
+**Identify…** to confirm which fan is which. Fans stay under BIOS control until you change a
+fan's mode.
+
+Forgot the password? Run `sudo fanmanager-passwd`, then `systemctl restart fanmanager-web`.
+Every API route and the live WebSocket require login.
 
 ### Upgrade / uninstall
 
 ```bash
-sudo bash scripts/upgrade.sh                    # re-pull + reinstall into the venv, keeps data/config
+sudo bash /opt/FanManager/scripts/upgrade.sh    # git pull + re-run the installer; keeps config, password, fan settings
 sudo bash scripts/uninstall.sh                  # removes services; keeps data/config
 sudo bash scripts/uninstall.sh --purge          # also removes data + config
 ```
