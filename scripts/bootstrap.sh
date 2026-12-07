@@ -2,7 +2,7 @@
 # FanManager one-line installer for a fresh server:
 #
 #   curl -fsSL https://raw.githubusercontent.com/mgossman71/FanManager/main/scripts/bootstrap.sh | sudo bash
-#   ... | sudo bash -s -- --yes          # pass installer options after "-s --"
+#   ... | sudo bash -s -- --port 9000    # pass installer options after "-s --"
 #
 # Installs git if needed, clones (or updates) the repo in /opt/FanManager, then
 # runs scripts/install.sh, which does every remaining step and asks before

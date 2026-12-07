@@ -66,8 +66,7 @@ async def run(backend: HardwareBackend, db_path: str, handback: bool = True) -> 
         report["warnings"].append(
             f"{names}: the loaded kernel driver exposes fan speeds read-only, so FanManager can "
             "monitor these fans but not control them."
-            + (" MSI NCT6687D: install the nct6687d driver for control (README: Supported hardware)."
-               if any(c["name"].startswith(("nct6683", "nct6686", "nct6687")) for c in read_only) else ""))
+            + " The BIOS keeps controlling them.")
     elif not boards:
         report["warnings"].append("No motherboard fan controller with PWM outputs was found: "
                                   "FanManager can monitor but not control fans.")

@@ -52,8 +52,7 @@ class TestInKernelReadOnlyDriver:
             r = await ro.http.post(f"/api/v1/fans/{fid}/identify/start", json={})
         else:
             r = await ro.http.post(f"/api/v1/fans/{fid}/mode", json={"mode": how})
-        assert r.status_code == 409 and "read-only" in r.json()["detail"]
-        assert "nct6687d" in r.json()["detail"]
+        assert r.status_code == 409 and "can only read" in r.json()["detail"]
 
     async def test_live_feed_still_shows_speeds(self, ro):
         from fanmanager.web.app import gather_live_data
@@ -70,7 +69,7 @@ class TestInKernelReadOnlyDriver:
     async def test_selftest_explains_instead_of_failing(self, tmp_path):
         r = await selftest(SimulationBackend(FIX / "msi_nct6687_readonly"), str(tmp_path / "x.db"))
         assert r["status"] == "warnings" and r["handback"] is None
-        assert any("read-only" in w and "nct6687d" in w for w in r["warnings"])
+        assert any("read-only" in w for w in r["warnings"])
 
     async def test_insights_flag_read_only(self, ro):
         data = (await ro.http.get("/api/v1/hardware/insights")).json()

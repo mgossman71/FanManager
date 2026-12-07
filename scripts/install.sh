@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # FanManager installer: one command, every step, safe to re-run.
 #
-#   sudo bash scripts/install.sh            # interactive (recommended)
-#   sudo bash scripts/install.sh --yes      # accept the safe default everywhere
+#   sudo bash scripts/install.sh            # one step: safe defaults, no questions
+#   sudo bash scripts/install.sh --ask      # ask before each change
 #
 # Options:
-#   -y, --yes        don't ask; take the safe default for each question
+#   --ask            ask before each change (default: take the safe default)
 #   --port N         web port (default 8095)
 #   --no-selftest    skip the post-install hardware handback test
 #   -h, --help
@@ -41,12 +41,13 @@ MODULES_CONF="/etc/modules-load.d/fanmanager.conf"
 HWMON="${FANMANAGER_HWMON_ROOT:-/sys/class/hwmon}"   # override only for testing
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 
-ASSUME_YES=0
+ASSUME_YES=1   # one-step install: safe defaults, no questions (--ask to be prompted)
 WEB_PORT="${FANMANAGER_PORT:-8095}"
 RUN_SELFTEST=1
 while [ $# -gt 0 ]; do
     case "$1" in
         -y|--yes) ASSUME_YES=1 ;;
+        --ask) ASSUME_YES=0 ;;
         --port) WEB_PORT="${2:?--port needs a number}"; shift ;;
         --no-selftest) RUN_SELFTEST=0 ;;
         -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -115,20 +116,6 @@ readonly_pwm_chips() {   # pwm outputs exposed read-only (no pwmN_enable), e.g. 
     done
 }
 
-nct6687_help() {
-    info "Your board has a Nuvoton NCT6687D/NCT6686D (MSI boards; sensors-detect shows chip ID 0xd592)."
-    info "The kernel's own nct6683 driver can only READ its fans, so FanManager will monitor them."
-    info "For fan CONTROL, install the community nct6687d driver (third-party kernel module, built"
-    info "with DKMS; with Secure Boot on you must also enrol its signing key), then re-run this installer:"
-    info ""
-    info "  apt-get install -y git dkms build-essential proxmox-headers-\$(uname -r)   # Debian: linux-headers-\$(uname -r)"
-    info "  git clone https://github.com/Fred78290/nct6687d /usr/src/nct6687d-src"
-    info "  make -C /usr/src/nct6687d-src dkms/install"
-    info "  echo 'install nct6683 /bin/false' > /etc/modprobe.d/fanmanager-no-nct6683.conf"
-    info "  rmmod nct6683; modprobe nct6687"
-    info ""
-    info "Details: README > Supported hardware."
-}
 
 # ------------------------------------------------------------- 1. preflight
 step "Checking this machine"
@@ -183,25 +170,19 @@ else
 fi
 
 # --------------------------------------------------------------- 4. fan chip
+# Only kernel drivers that ship with Proxmox/Debian are used; nothing is installed.
 step "Fan controller"
+dmi_vendor="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
+dmi_product="$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)"
 if [ -z "$(board_pwm_chips)" ]; then
-    info "No fan controller is visible yet; looking for the right driver..."
-    dmi_vendor="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
-    dmi_product="$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)"
-    candidates=(nct6775 it87 f71882fg w83627ehf nct6683)
+    candidates=(nct6775 it87 f71882fg w83627ehf)
     [[ "$dmi_vendor" =~ Dell ]] && candidates=(dell-smm-hwmon "${candidates[@]}")
     for mod in "${candidates[@]}"; do
         if lsmod | grep -q "^${mod//-/_} "; then continue; fi
         modprobe "$mod" 2>/dev/null || continue
         sleep 1
         if [ -n "$(board_pwm_chips)" ]; then
-            persist_module "$mod"; ok "loaded $mod (and added it to $MODULES_CONF)"; break
-        fi
-        if [ "$mod" = nct6683 ] && [ -n "$(readonly_pwm_chips)" ]; then
-            # Read-only, but worth keeping for this boot: fan speeds show up in the
-            # dashboard. Not persisted, because it blocks the nct6687d driver.
-            ok "loaded nct6683 for monitoring (fan speeds read-only; not kept across reboots)"
-            continue
+            persist_module "$mod"; ok "loaded $mod"; break
         fi
         modprobe -r "$mod" 2>/dev/null || true     # didn't help: leave the system as it was
     done
@@ -209,32 +190,31 @@ fi
 chips="$(board_pwm_chips | sort -u | tr '\n' ' ')"
 if [ -n "$chips" ]; then
     ok "fan controller: $chips"
-    if [[ "$chips" =~ (^| )nct67 ]]; then info "Nuvoton NCT67xx: the chip family verified on real hardware."
-    else info "Non-Nuvoton chip: supported, and the self-test below checks the BIOS handback on it."; fi
 else
-    echo
-    ro_chips="$(readonly_pwm_chips | sort -u | tr '\n' ' ')"
-    if [[ "$ro_chips" =~ nct668[367] ]]; then
-        nct6687_help
-    elif [ -n "$ro_chips" ]; then
-        info "Fan controller $ro_chips was found, but its driver exposes fan speeds read-only."
-        info "FanManager can monitor these fans but not control them."
-    elif [ -e /dev/ipmi0 ] || [[ "${dmi_product:-}" =~ PowerEdge|ProLiant ]]; then
-        info "This looks like a server with a management controller (iDRAC / iLO / IPMI)."
-        info "Its fans are controlled by the BMC, not by Linux, so FanManager cannot drive them."
-    elif dmesg 2>/dev/null | grep -qiE 'resource conflicts with ACPI|ACPI region'; then
-        info "The kernel found your fan chip but ACPI reserved it. Add the boot option"
-        info "  acpi_enforce_resources=lax"
-        info "  GRUB:         add it to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then update-grub"
-        info "  systemd-boot: append it to /etc/kernel/cmdline, then proxmox-boot-tool refresh"
-        info "reboot, and run this installer again."
-    else
-        info "No supported fan controller was detected. Try:  apt-get install lm-sensors && sensors-detect"
-        info "Newer ITE chips (it8689/it8696...) need the out-of-tree it87 driver."
+    # Nothing controllable. For monitoring, try the built-in nct6683 driver
+    # (MSI/Intel NCT6683/6686/6687 boards), forcing it for unlisted vendors.
+    if [ -z "$(readonly_pwm_chips)" ] && ! lsmod | grep -q "^nct6683 "; then
+        for opt in "" "force=1"; do
+            modprobe nct6683 $opt 2>/dev/null || continue
+            sleep 1
+            if [ -n "$(readonly_pwm_chips)" ] || compgen -G "$HWMON/hwmon*/fan1_input" >/dev/null; then
+                persist_module nct6683
+                [ -n "$opt" ] && echo "options nct6683 $opt" > /etc/modprobe.d/fanmanager-nct6683.conf
+                break
+            fi
+            modprobe -r nct6683 2>/dev/null || true
+        done
     fi
-    ask "Install anyway in monitoring-only mode (temperatures, no fan control)?" n \
-        || die "No controllable fans found."
-    warn "Installed without a fan controller: monitoring only."
+    ro_chips="$(readonly_pwm_chips | sort -u | tr '\n' ' ')"
+    if [ -n "$ro_chips" ]; then
+        warn "$ro_chips: Linux's built-in driver can only read these fans. Monitoring only; the BIOS keeps controlling them."
+    elif [ -e /dev/ipmi0 ] || [[ "$dmi_product" =~ PowerEdge|ProLiant ]]; then
+        warn "Fans are controlled by the server's management controller (iDRAC/iLO/IPMI). Monitoring only."
+    elif dmesg 2>/dev/null | grep -qiE 'resource conflicts with ACPI|ACPI region'; then
+        warn "Fan chip is reserved by ACPI; fan control needs the boot option acpi_enforce_resources=lax. Monitoring only."
+    else
+        warn "No fan controller Linux can drive on this board. Monitoring only; the BIOS keeps controlling fans."
+    fi
 fi
 
 # -------------------------------------------------------------- 5. conflicts

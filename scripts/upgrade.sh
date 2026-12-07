@@ -3,7 +3,7 @@
 # idempotent -- it keeps your config, password and fan settings, backs up the
 # database, installs new code/units, restarts and re-runs the self-test.
 #
-#   sudo bash scripts/upgrade.sh [installer options, e.g. --yes]
+#   sudo bash scripts/upgrade.sh [installer options, e.g. --port 9000]
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -d "$SRC/.git" ]; then

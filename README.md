@@ -78,7 +78,7 @@ How well it works depends on the fan-controller driver your board uses.
 | Driver (hwmon `name`) | Typical boards | Firmware "auto" mode | Status |
 |---|---|---|---|
 | `nct67xx` (Nuvoton) | most ASUS, many MSI/ASRock | 5 (SmartFan IV; 2–4 also accepted) | **Verified on hardware** (pve4: ASUS TUF Z390-PLUS, NCT6798D) |
-| `nct6687` (Nuvoton NCT6687D/6686D, ID `0xd592`) | most MSI boards | 2 (old driver releases: 99) | In-kernel `nct6683` is **read-only** (monitoring); for control install the community [nct6687d](https://github.com/Fred78290/nct6687d) DKMS driver (the installer prints the steps). Tested in simulation |
+| `nct6683` / `nct6687` (Nuvoton NCT6687D, ID `0xd592`) | most MSI boards | 2 | **Monitoring only** with Linux's built-in driver (it can't set fan speeds); the BIOS keeps control. (The third-party `nct6687d` driver adds control and is supported if you choose to install it yourself.) |
 | `it87` (ITE) | Gigabyte, many ASRock | 2 | Tested in simulation |
 | `f71882fg` (Fintek) | some older boards | 2 (3 = thermostat) | Expected to work |
 | `thinkpad`, `dell_smm` | laptops / Dell desktops | 2 | Expected to work |
@@ -128,17 +128,16 @@ git clone https://github.com/mgossman71/FanManager.git /opt/FanManager
 sudo bash /opt/FanManager/scripts/install.sh
 ```
 
-The installer handles every step. Each one checks first and only acts if needed, and it
-asks before changing anything (`--yes` accepts the safe defaults, `--port N` changes the
-web port):
+That's it: one step, no questions. Each step checks first and only acts if needed, using
+safe defaults (`--ask` to be prompted, `--port N` to change the web port):
 
 | Step | What it does |
 |---|---|
 | Preflight | root, systemd, Debian/Proxmox |
 | Python | installs `python3-venv` if missing; the app gets its own virtualenv and nothing goes into the system Python |
 | CPU sensor | loads `coretemp` (Intel) or `k10temp` (AMD) and keeps it loaded at boot |
-| Fan chip | tries the known drivers (`nct6775`, `it87`, `f71882fg`, `dell-smm-hwmon`, ...) and keeps the one that exposes your fan headers |
-| Conflicts | offers to disable lm-sensors' `fancontrol` |
+| Fan chip | tries Linux's built-in drivers (`nct6775`, `it87`, `f71882fg`, `nct6683`, ...); nothing extra is installed. If none can control your fans, it installs in monitoring mode and the BIOS keeps control |
+| Conflicts | disables lm-sensors' `fancontrol` if present |
 | Port | checks the web port is free |
 | Install | app, dashboard, config, admin password, systemd units |
 | Start | waits until both services are healthy |

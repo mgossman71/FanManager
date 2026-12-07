@@ -60,9 +60,8 @@ async def _save(db, fan_id: str, fields: dict) -> None:
     await db.commit()
 
 
-READ_ONLY = ("This fan is read-only with the current kernel driver: FanManager can show its "
-             "speed but not set it. See README \"Supported hardware\" (e.g. MSI NCT6687D boards "
-             "need the nct6687d driver for control).")
+READ_ONLY = ("Linux's built-in driver can only read this fan, so FanManager can show its "
+             "speed but not set it. Its speed is controlled by the BIOS.")
 
 
 def require_controllable(row: dict) -> None:

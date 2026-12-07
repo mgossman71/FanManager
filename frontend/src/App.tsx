@@ -146,7 +146,7 @@ function Dashboard({ token }: { token: string }) {
                   onChanged={loadAll} onError={setError}
                   onIdentify={setIdentifying}
                   locked={fan.classification === 'monitor_only'
-                    ? 'Read-only with the current driver: speed is shown but cannot be set (see README › Supported hardware).'
+                    ? 'Read-only: Linux can show this fan\'s speed but not set it. The BIOS controls it.'
                     : emergency ? 'Emergency cooling active — changes apply when it ends.'
                     : identKeys.has(`${fan.controller_id}/${fan.pwm_attr}`) ? 'Identification test running on this header.' : null} />
               ))}
