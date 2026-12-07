@@ -16,6 +16,7 @@ from typing import Awaitable, Callable, Optional
 
 from fanmanager.ctrl.curve_engine import valid_temp
 from fanmanager.hal.base import HardwareBackend, SensorCategory
+from fanmanager.hal.driver_modes import driver_map, is_gpu, restore_candidates, write_restore
 
 logger = logging.getLogger(__name__)
 
@@ -79,11 +80,11 @@ class SafetyEngine:
         await self._check_sensors()
         await self._check_conflicts()
 
-    async def _check_sensors(self) -> None:
-        controllers = await self._backend.discover_controllers()
+    async def read_cpu_temps(self) -> tuple[list[float], list[str]]:
+        """Valid CPU/core temperatures right now, plus per-controller read errors."""
         cpu: list[float] = []
         failures: list[str] = []
-        for ctrl in controllers:
+        for ctrl in await self._backend.discover_controllers():
             try:
                 temps = await self._backend.read_all_temperatures(ctrl.stable_id)
             except Exception:
@@ -92,6 +93,16 @@ class SafetyEngine:
             for t in temps:
                 if t.category in (SensorCategory.CPU, SensorCategory.CORE) and valid_temp(t):
                     cpu.append(t.mdeg / 1000.0)
+        return cpu, failures
+
+    async def cpu_sensor_found(self) -> bool:
+        """Is there a usable CPU temperature at all? Checked live (cheap), so it
+        is correct even before the first monitoring poll."""
+        cpu, _ = await self.read_cpu_temps()
+        return bool(cpu)
+
+    async def _check_sensors(self) -> None:
+        cpu, failures = await self.read_cpu_temps()
 
         if cpu:
             self._state.temp_read_failures = 0
@@ -128,7 +139,8 @@ class SafetyEngine:
         self._state.conflicts_detected = ["fancontrol"] if found else []
 
     async def activate_emergency(self, reason: str = "manual", auto: bool = False) -> None:
-        """Latch emergency: every PWM output on every controller to 100%."""
+        """Latch emergency: every motherboard PWM output to 100%. GPU fans are
+        left to the GPU's own firmware (driving them from CPU temp is wrong)."""
         async with self._lock:
             if self._state.emergency_active:
                 # A manual request upgrades an auto latch so it won't auto-clear.
@@ -142,6 +154,8 @@ class SafetyEngine:
             self._state.emergency_reason = reason
             logger.critical("EMERGENCY COOLING ACTIVATED: %s", reason)
             for ctrl in await self._backend.discover_controllers():
+                if is_gpu(ctrl.name):
+                    continue
                 for p in await self._backend.list_pwm_outputs(ctrl.stable_id):
                     key = (ctrl.stable_id, p.attr)
                     try:
@@ -166,12 +180,16 @@ class SafetyEngine:
         await self._after_clear()
 
     async def restore_snapshot(self) -> None:
+        drivers = await driver_map(self._backend)
         for (sid, attr), (enable, raw) in self._snapshot.items():
             try:
                 await self._backend.write_pwm(sid, attr, self._backend.raw_to_pct(raw))
                 await self._backend.write_pwm_enable(sid, attr, enable)
             except Exception:
-                logger.exception("Failed to restore %s/%s after emergency", sid, attr)
+                logger.exception("Failed to restore %s/%s after emergency; "
+                                 "falling back to firmware auto", sid, attr)
+                await write_restore(self._backend, sid, attr,
+                                    restore_candidates(drivers.get(sid, ""), enable))
         self._snapshot.clear()
 
     def snapshot_keys(self) -> set[tuple[str, str]]:

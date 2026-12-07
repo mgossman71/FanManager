@@ -9,6 +9,9 @@ from fanmanager.hal.base import (
     ControllerCapabilities, ControllerInfo, FanInputInfo, HardwareBackend,
     PwmOutputInfo, PwmReading, RpmReading, TempReading, TempSensorInfo,
 )
+import errno
+
+from fanmanager.hal.driver_modes import valid_enables
 from fanmanager.hal.details import read_board, read_pwm_firmware
 from fanmanager.hal.hwmon.backend import _classify_temp, _read_attr
 
@@ -170,6 +173,11 @@ class SimulationBackend(HardwareBackend):
         self._overlay.setdefault(stable_id, {})[attr] = raw
 
     async def write_pwm_enable(self, stable_id: str, attr: str, mode: int) -> None:
+        # Like the kernel: a mode this driver doesn't implement is EINVAL.
+        path = self._get_path(stable_id)
+        driver = _read_name(path) if path else ""
+        if mode not in valid_enables(driver):
+            raise OSError(errno.EINVAL, f"{driver} {attr}_enable: invalid mode {mode}")
         self._overlay.setdefault(stable_id, {})[f"{attr}_enable"] = mode
 
     async def read_pwm_details(self, stable_id: str, attr: str) -> dict:

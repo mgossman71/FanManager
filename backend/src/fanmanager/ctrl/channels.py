@@ -16,18 +16,7 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# pwmN_enable values that mean "the chip / BIOS controls this fan" on nct67xx
-# (2=thermal cruise, 3=speed cruise, 4=SmartFan III, 5=SmartFan IV). 0 is
-# "full speed / no control" and 1 is manual -- neither is a valid restore target.
-FIRMWARE_AUTO_MODES = {2, 3, 4, 5}
-DEFAULT_RESTORE_ENABLE = 5
-
-
-def sanitize_restore_enable(value: Optional[int]) -> int:
-    """Return a safe pwmN_enable value to hand a channel back to firmware."""
-    if value in FIRMWARE_AUTO_MODES:
-        return int(value)  # type: ignore[arg-type]
-    return DEFAULT_RESTORE_ENABLE
+from fanmanager.hal.driver_modes import restore_candidates, sanitize_restore
 
 
 @dataclass
@@ -61,8 +50,17 @@ class ChannelConfig:
     min_pwm_pct: float = 20.0
     max_pwm_pct: float = 100.0
     manual_pwm_pct: Optional[float] = None
-    original_enable: int = DEFAULT_RESTORE_ENABLE
+    recorded_enable: Optional[int] = None   # firmware mode seen at sync (may be stale/invalid)
     curve: Optional[CurveConfig] = None
+    driver: str = ""                        # hwmon chip name, e.g. "nct6798", "it8688"
+
+    @property
+    def original_enable(self) -> int:
+        """Firmware-auto mode to restore, valid for this channel's driver."""
+        return sanitize_restore(self.driver, self.recorded_enable)
+
+    def restore_candidates(self) -> list[int]:
+        return restore_candidates(self.driver, self.recorded_enable)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -108,7 +106,7 @@ def _curve_from_row(row: sqlite3.Row) -> CurveConfig:
     )
 
 
-def load_channel_configs(db_path: str) -> list[ChannelConfig]:
+def load_channel_configs(db_path: str, drivers: Optional[dict[str, str]] = None) -> list[ChannelConfig]:
     """Read every fan channel (with its curve resolved) from the DB.
 
     Synchronous on purpose (call via asyncio.to_thread): it is tiny and this
@@ -141,8 +139,9 @@ def load_channel_configs(db_path: str) -> list[ChannelConfig]:
                 min_pwm_pct=float(_row_get(r, "min_pwm_pct", 20.0)),
                 max_pwm_pct=float(_row_get(r, "max_pwm_pct", 100.0)),
                 manual_pwm_pct=_row_get(r, "manual_pwm_pct"),
-                original_enable=sanitize_restore_enable(_row_get(r, "original_enable")),
+                recorded_enable=_row_get(r, "original_enable"),
                 curve=curves.get(curve_id) if curve_id else None,
+                driver=(drivers or {}).get(r["controller_id"], ""),
             ))
         return out
     finally:

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Live two-process smoke test in simulation mode (no hardware): real ctrl
-# daemon + real web server over the real Unix socket, on the pve4 snapshot.
+# daemon + real web server over the real Unix socket.
+#   bash scripts/smoke-test.sh             # pve4 snapshot (Nuvoton nct6798)
+#   bash scripts/smoke-test.sh it87_amd    # ITE it8688 + AMD k10temp + amdgpu
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY="$PWD/.venv/bin/python"
 S=$(mktemp -d /tmp/fmXXXX)            # short path: macOS caps AF_UNIX at 104 bytes
 trap 'kill $CTRL_PID $WEB_PID 2>/dev/null || true; rm -rf "$S"' EXIT
-cp -r backend/tests/fixtures/pve4_live "$S/hw"
+FIXTURE="${1:-pve4_live}"
+echo "fixture: $FIXTURE"
+cp -r "backend/tests/fixtures/$FIXTURE" "$S/hw"
 
 export FANMANAGER_SIM_MODE=1 FANMANAGER_SIM_FIXTURE_DIR="$S/hw"
 export FANMANAGER_CTRL_SOCKET="$S/c.sock" FANMANAGER_DB_PATH="$S/db.sqlite"

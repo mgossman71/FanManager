@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
 
 from fanmanager.web.db.database import get_db
-from fanmanager.web.routes.fans import apply_channels
+from fanmanager.web.routes.fans import apply_channels, require_cpu_sensor
 
 router = APIRouter(prefix="/api/v1/profiles", tags=["profiles"])
 
@@ -74,6 +74,10 @@ async def activate_profile(profile_id: str, request: Request):
             "SELECT id, classification, connected, min_pwm_pct, max_pwm_pct FROM fan_channels"
         ) as cur:
             channels = [dict(r) for r in await cur.fetchall()]
+
+        modes = {c.get("mode", "auto") for c in [default, *per_channel.values()]}
+        if modes - {"auto"}:
+            await require_cpu_sensor(request)
 
         changed = 0
         for ch in channels:

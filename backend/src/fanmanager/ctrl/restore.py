@@ -5,8 +5,8 @@ SIGKILL -- so this is what guarantees fans are never left parked in manual
 mode by a dead daemon. It is idempotent: after a clean stop it finds nothing
 to do.
 
-Rule: every configured channel whose output is in manual (1) or full-speed
-(0) mode is handed back to firmware (its original_enable, default 5).
+Rule: every configured channel whose output is not in one of its driver's
+firmware-automatic modes (see hal/driver_modes.py) is handed back to firmware.
 
     python -m fanmanager.ctrl.restore [--db PATH] [--dry-run]
 """
@@ -18,7 +18,8 @@ import logging
 import os
 import sys
 
-from fanmanager.ctrl.channels import FIRMWARE_AUTO_MODES, load_channel_configs
+from fanmanager.ctrl.channels import load_channel_configs
+from fanmanager.hal.driver_modes import driver_map, is_auto, write_restore
 from fanmanager.hal.base import HardwareBackend
 from fanmanager.hal.hwmon.backend import HwmonBackend
 
@@ -27,15 +28,16 @@ logger = logging.getLogger("fanmanager.restore")
 
 async def restore(backend: HardwareBackend, db_path: str, dry_run: bool = False) -> int:
     restored = 0
-    for ch in load_channel_configs(db_path):
+    for ch in load_channel_configs(db_path, await driver_map(backend)):
         try:
             enable = await backend.read_pwm_enable(ch.controller_id, ch.pwm_attr)
-            if enable in FIRMWARE_AUTO_MODES:
+            if is_auto(ch.driver, enable):
                 continue
-            logger.warning("%s: enable=%d -> %d%s", ch.pwm_attr, enable,
-                           ch.original_enable, " (dry run)" if dry_run else "")
+            candidates = ch.restore_candidates()
+            logger.warning("%s (%s): enable=%d -> firmware %s%s", ch.pwm_attr, ch.driver or "?",
+                           enable, candidates, " (dry run)" if dry_run else "")
             if not dry_run:
-                await backend.write_pwm_enable(ch.controller_id, ch.pwm_attr, ch.original_enable)
+                await write_restore(backend, ch.controller_id, ch.pwm_attr, candidates)
             restored += 1
         except Exception:
             logger.exception("Failed to restore %s", ch.pwm_attr)

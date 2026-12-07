@@ -23,9 +23,8 @@ import os
 import time
 from typing import Optional
 
-from fanmanager.ctrl.channels import (
-    FIRMWARE_AUTO_MODES, ChannelConfig, load_channel_configs,
-)
+from fanmanager.ctrl.channels import ChannelConfig, load_channel_configs
+from fanmanager.hal.driver_modes import driver_map, is_auto, restore_candidates, write_restore
 from fanmanager.ctrl.curve_engine import CurveEngine
 from fanmanager.ctrl.identification import IdentificationManager
 from fanmanager.ctrl.insights import collect_insights
@@ -58,8 +57,8 @@ class ControlDaemon:
         self.started_at = time.time()
         self._lock = asyncio.Lock()
         self._channels: dict[str, ChannelConfig] = {}
-        # Outputs this daemon has put into manual -> enable value to restore.
-        self._touched: dict[Key, int] = {}
+        # Outputs this daemon has put into manual -> firmware modes to try on restore.
+        self._touched: dict[Key, list[int]] = {}
         self._tasks: list[asyncio.Task] = []
         self._server: Optional[IpcServer] = None
         self._curve_interval = curve_interval
@@ -134,7 +133,7 @@ class ControlDaemon:
             return False
         floor = max(0.0, min(100.0, ch.min_pwm_pct))
         pct = max(floor, min(100.0, pct))
-        self._touched.setdefault(ch.key, ch.original_enable)
+        self._touched.setdefault(ch.key, ch.restore_candidates())
         if await self.backend.read_pwm_enable(ch.controller_id, ch.pwm_attr) != 1:
             # Switch to manual *before* writing the duty cycle: nct67xx ignores
             # pwmN while in SmartFan mode.
@@ -146,17 +145,19 @@ class ControlDaemon:
         """Hand a channel back to firmware control if we (or a crash) left it
         in manual / full-speed."""
         enable = await self.backend.read_pwm_enable(ch.controller_id, ch.pwm_attr)
-        if ch.key in self._touched or enable not in FIRMWARE_AUTO_MODES:
-            target = self._touched.pop(ch.key, ch.original_enable)
-            if enable != target:
-                await self.backend.write_pwm_enable(ch.controller_id, ch.pwm_attr, target)
-                logger.info("Restored %s to firmware mode %d", ch.pwm_attr, target)
+        touched = ch.key in self._touched
+        candidates = self._touched.pop(ch.key, None) or ch.restore_candidates()
+        if (touched or not is_auto(ch.driver, enable)) and enable not in candidates[:1]:
+            mode = await write_restore(self.backend, ch.controller_id, ch.pwm_attr, candidates)
+            if mode is not None:
+                logger.info("Restored %s to firmware mode %d", ch.pwm_attr, mode)
 
     # ----------------------------------------------------------- reconcile
 
     async def apply_channels(self) -> dict:
         """Re-read channel config from the DB and make hardware match it."""
-        configs = await asyncio.to_thread(load_channel_configs, self.db_path)
+        drivers = await driver_map(self.backend)
+        configs = await asyncio.to_thread(load_channel_configs, self.db_path, drivers)
         async with self._lock:
             self._channels = {c.id: c for c in configs}
             curve_chs = [c for c in configs if c.control_mode == "curve" and c.curve]
@@ -192,7 +193,7 @@ class ControlDaemon:
             for key in [k for k in self._touched if k not in keys]:
                 sid, attr = key
                 try:
-                    await self.backend.write_pwm_enable(sid, attr, self._touched.pop(key))
+                    await write_restore(self.backend, sid, attr, self._touched.pop(key))
                 except Exception:
                     logger.exception("Failed to restore orphaned %s", attr)
 
@@ -206,19 +207,24 @@ class ControlDaemon:
         if self.safety.emergency_active:
             await self.safety.restore_snapshot()
         configs = list(self._channels.values())
-        if not configs:
-            try:
-                configs = await asyncio.to_thread(load_channel_configs, self.db_path)
-            except Exception:
-                logger.exception("Could not read channels for restore")
+        drivers: dict[str, str] = {}
+        try:
+            drivers = await driver_map(self.backend)
+            if not configs:
+                configs = await asyncio.to_thread(load_channel_configs, self.db_path, drivers)
+        except Exception:
+            logger.exception("Could not read channels for restore")
         by_key = {c.key: c for c in configs}
         keys = set(self._touched) | {c.key for c in configs if c.control_mode != "auto"}
         for key in keys:
             sid, attr = key
-            target = self._touched.get(key) or (by_key[key].original_enable if key in by_key else 5)
+            candidates = self._touched.get(key) or (
+                by_key[key].restore_candidates() if key in by_key
+                else restore_candidates(drivers.get(sid, "")))
             try:
-                await self.backend.write_pwm_enable(sid, attr, target)
-                logger.info("Restored %s to firmware mode %d", attr, target)
+                mode = await write_restore(self.backend, sid, attr, candidates)
+                if mode is not None:
+                    logger.info("Restored %s to firmware mode %d", attr, mode)
             except Exception:
                 logger.exception("Failed to restore %s", attr)
         self._touched.clear()
@@ -255,7 +261,9 @@ class ControlDaemon:
         return {
             "controllers": controllers,
             "temps": temps,
-            "safety": self.safety.status(),
+            "safety": {**self.safety.status(),
+                       "cpu_sensor_found": any(t["category"] in ("cpu", "core")
+                                               and 1000 <= t["mdeg"] <= 125000 for t in temps)},
             "curves": self.curve_engine.status(),
             "identification": self.identification.active_sessions(),
         }
@@ -320,5 +328,6 @@ class ControlDaemon:
             await self.safety.deactivate_emergency()
             return {"ok": True}
         if method == M_STATUS:
-            return self.safety.status()
+            return {**self.safety.status(),
+                    "cpu_sensor_found": await self.safety.cpu_sensor_found()}
         raise ValueError(f"Unknown method: {method}")

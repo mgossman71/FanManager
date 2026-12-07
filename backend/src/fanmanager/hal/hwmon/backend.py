@@ -19,7 +19,9 @@ HWMON_BASE = Path("/sys/class/hwmon")
 DMI_BASE = Path("/sys/class/dmi/id")
 
 _TEMP_CATEGORY_MAP: list[tuple[re.Pattern, SensorCategory]] = [
-    (re.compile(r"package|tctl|cpu", re.I), SensorCategory.CPU),
+    # Intel coretemp "Package id N", AMD k10temp "Tctl"/"Tdie"/"Tccd1", Nuvoton
+    # "CPUTIN" / "PECI Agent 0", plus anything labelled CPU.
+    (re.compile(r"package|tctl|tdie|tccd|peci|cpu", re.I), SensorCategory.CPU),
     (re.compile(r"core\s*\d+", re.I), SensorCategory.CORE),
     (re.compile(r"mb|mboard|motherboard", re.I), SensorCategory.MOTHERBOARD),
     (re.compile(r"sb|southbridge|pch", re.I), SensorCategory.CHIPSET),

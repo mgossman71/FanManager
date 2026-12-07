@@ -266,18 +266,31 @@ class TestEmergency:
         await h.daemon.safety.check_once()   # temps are normal
         assert h.daemon.safety.status()["emergency_active"]
 
-    async def test_cpu_sensor_loss_trips_only_when_we_control_fans(self, h):
+    async def _lose_all_temps(self, h):
         for c in await h.backend.discover_controllers():
             for t in await h.backend.list_temp_sensors(c.stable_id):
                 h.backend.set_value(c.stable_id, f"{t.attr}_input", "MISSING")
+
+    async def test_cpu_sensor_loss_ignored_while_bios_in_charge(self, h):
+        await self._lose_all_temps(h)
         for _ in range(4):
             await h.daemon.safety.check_once()
-        assert not h.daemon.safety.status()["emergency_active"]  # BIOS is in charge
+        assert not h.daemon.safety.status()["emergency_active"]
+
+    async def test_cpu_sensor_loss_while_we_control_fans_trips_emergency(self, h):
         fid = (await h.fan("pwm1"))["id"]
         await h.http.put(f"/api/v1/fans/{fid}/pwm", json={"value_pct": 40})
+        await self._lose_all_temps(h)
         for _ in range(3):
             await h.daemon.safety.check_once()
         assert h.daemon.safety.status()["emergency_active"]
+
+    async def test_taking_control_without_cpu_sensor_is_refused(self, h):
+        await self._lose_all_temps(h)
+        fid = (await h.fan("pwm1"))["id"]
+        r = await h.http.put(f"/api/v1/fans/{fid}/pwm", json={"value_pct": 40})
+        assert r.status_code == 409 and "CPU temperature" in r.json()["detail"]
+        assert (await h.hw("pwm1"))[1] == 5
 
 
 # --------------------------------------------------------- identification

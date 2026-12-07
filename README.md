@@ -69,6 +69,49 @@ the web process never touches hardware directly.
 
 ---
 
+## Supported hardware
+
+FanManager talks to fans through the standard Linux `hwmon` interface (`pwmN`,
+`pwmN_enable`, `fanN_input`, `tempN_input`), so it is not tied to one motherboard.
+How well it works depends on the fan-controller driver your board uses.
+
+| Driver (hwmon `name`) | Typical boards | Firmware "auto" mode | Status |
+|---|---|---|---|
+| `nct67xx` (Nuvoton) | most ASUS, many MSI/ASRock | 5 (SmartFan IV; 2–4 also accepted) | **Verified on hardware** (pve4: ASUS TUF Z390-PLUS, NCT6798D) |
+| `it87` (ITE) | Gigabyte, many ASRock | 2 | Tested in simulation |
+| `f71882fg` (Fintek) | some older boards | 2 (3 = thermostat) | Expected to work |
+| `thinkpad`, `dell_smm` | laptops / Dell desktops | 2 | Expected to work |
+| `amdgpu` etc. | graphics cards | 2 | Skipped by default (`/fans/sync?include_gpu=true`) |
+
+What happens on any board:
+
+- **Handing fans back to the BIOS** uses the right automatic mode for each driver.
+  If a driver rejects every automatic mode, the fan is set to **100%**, never left at
+  a low manual speed, and a CRITICAL is logged.
+- **A CPU temperature sensor is required** before FanManager takes over a fan (Intel
+  `coretemp`, AMD `k10temp`). Without one, manual and curve control are refused with an
+  explanation, and the BIOS stays in charge.
+- **Header names** ("CPU_FAN", "CHA_FAN1", ...) come from a small board table, and
+  from your BIOS fan settings on Nuvoton chips. Otherwise FanManager only knows
+  `pwm1…pwmN` and which tachs report RPM. Use **Identify…** to map and name headers.
+- Emergency cooling drives motherboard fans only. GPU fans stay under GPU firmware.
+
+Not supported:
+
+- **Servers whose fans are run by a BMC** (iDRAC, iLO, IPMI). The kernel exposes no PWM
+  outputs, so FanManager finds nothing to control. This is harmless.
+- **Boards whose fan chip Linux can't see.** Some Super I/O chips need the driver
+  loaded by hand (`modprobe nct6775` / `it87`). Some also need the kernel parameter
+  `acpi_enforce_resources=lax`, and newer ITE chips may need the out-of-tree `it87`
+  driver. If `ls /sys/class/hwmon/*/pwm1` shows nothing, FanManager can't control
+  fans on that board.
+
+Only the Nuvoton path has been verified on real hardware. Treat other drivers as
+supported but unproven until you've run the checks in `docs/CHECKPOINT.md`
+(manual → curve → emergency → stop → `kill -9`) on your machine.
+
+---
+
 ## Install (on the Proxmox host)
 
 ```bash

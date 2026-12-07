@@ -95,7 +95,9 @@ function Dashboard({ token }: { token: string }) {
       {emergency && <SafetyBanner type="emergency" msg={status?.emergency_reason} auto={status?.emergency_auto} />}
       {live && !live.ctrl_connected && <SafetyBanner type="ctrl_down" />}
       {status?.conflicts_detected?.length ? <SafetyBanner type="conflict" msg={status.conflicts_detected.join(', ')} /> : null}
-      {status?.sensor_failures?.length ? <SafetyBanner type="sensor" msg={status.sensor_failures.join('; ')} /> : null}
+      {status?.cpu_sensor_found === false
+        ? <SafetyBanner type="no_cpu" />
+        : status?.sensor_failures?.length ? <SafetyBanner type="sensor" msg={status.sensor_failures.join('; ')} /> : null}
 
       <main className="max-w-7xl mx-auto p-6 space-y-6">
         {error && (

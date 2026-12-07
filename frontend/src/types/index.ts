@@ -70,6 +70,7 @@ export interface SafetyStatus {
   sensor_failures: string[];
   conflicts_detected: string[];
   cpu_temp_c?: number | null;
+  cpu_sensor_found?: boolean;
   trip_temp_c?: number;
 }
 

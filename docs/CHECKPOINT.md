@@ -66,6 +66,15 @@ auto-point curve, the weighted-temp registers, PWM/DC) and the tachs (0 RPM at â
 header. An Identify confirmation always wins. On pve4: pwm2 = CPU_FAN (high), pwm1 =
 CHA_FAN1 (medium), pwm3â€“6 show no tach response.
 
+## Other motherboards
+
+Firmware "auto" modes are per driver (`hal/driver_modes.py`): Nuvoton 5, ITE/most others 2.
+All restores go through `write_restore`, which falls back to 100% manual if a driver rejects
+every automatic mode. Manual/curve control is refused without a CPU temperature sensor.
+GPU controllers are skipped at sync and in emergency. Simulated fixtures:
+`it87_amd` (ITE + k10temp + amdgpu) and `it87_no_cpu_sensor`. Only Nuvoton is verified on
+real hardware. See README "Supported hardware".
+
 ## Remaining
 
 - Curve editor UI (drag points); curves are currently created via API only.

@@ -163,4 +163,10 @@ class IdentificationManager:
             await self._backend.write_pwm_enable(
                 session.controller_id, session.pwm_attr, session.original_enable)
         except Exception:
-            logger.exception("Failed to restore session %s", session.session_id)
+            logger.exception("Failed to restore session %s; falling back to firmware auto",
+                             session.session_id)
+            from fanmanager.hal.driver_modes import driver_map, restore_candidates, write_restore
+            drivers = await driver_map(self._backend)
+            await write_restore(self._backend, session.controller_id, session.pwm_attr,
+                                restore_candidates(drivers.get(session.controller_id, ""),
+                                                   session.original_enable))

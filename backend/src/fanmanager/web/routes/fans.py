@@ -19,7 +19,11 @@ from fanmanager.web.schemas.models import (
 
 router = APIRouter(prefix="/api/v1/fans", tags=["fans"])
 
-FIRMWARE_AUTO_MODES = {2, 3, 4, 5}
+from fanmanager.hal.driver_modes import is_gpu, sanitize_restore
+
+NO_CPU_SENSOR = ("No CPU temperature sensor was found, so FanManager can't protect the CPU "
+                 "if it controls fans. Load the CPU sensor driver (Intel: modprobe coretemp, "
+                 "AMD: modprobe k10temp) and reload. Fans stay under BIOS control meanwhile.")
 DEFAULT_CURVE_NAME = "Balanced"
 
 
@@ -54,6 +58,15 @@ async def _save(db, fan_id: str, fields: dict) -> None:
     sets = ", ".join(f"{k}=?" for k in fields)
     await db.execute(f"UPDATE fan_channels SET {sets} WHERE id=?", [*fields.values(), fan_id])
     await db.commit()
+
+
+async def require_cpu_sensor(request: Request) -> None:
+    """Refuse to take fans away from the BIOS when we couldn't watch the CPU.
+    (Without this the sensor-loss safety would trip emergency 100% seconds
+    later, which looks like a bug rather than a safeguard.)"""
+    status = await request.app.state.ctrl_client.call("safety.status")
+    if not status.get("cpu_sensor_found", True):
+        raise HTTPException(409, NO_CPU_SENSOR)
 
 
 async def apply_channels(request: Request) -> dict:
@@ -140,6 +153,8 @@ async def update_fan(fan_id: str, body: FanChannelUpdate, request: Request):
         for k in ("connected", "uses_hub"):
             if k in data:
                 data[k] = int(data[k])
+        if data.get("control_mode") in ("manual", "curve"):
+            await require_cpu_sensor(request)
         return await _save_apply_return(request, db, fan_id, data)
     finally:
         await db.close()
@@ -152,6 +167,7 @@ async def set_pwm(fan_id: str, body: PwmSet, request: Request):
     try:
         row = await _fetch(db, fan_id)
         _check_limits(row, body.value_pct)
+        await require_cpu_sensor(request)
         return await _save_apply_return(request, db, fan_id, {
             "manual_pwm_pct": body.value_pct, "control_mode": "manual",
         })
@@ -165,6 +181,8 @@ async def set_mode(fan_id: str, body: ModeSet, request: Request):
     try:
         row = await _fetch(db, fan_id)
         fields: dict = {"control_mode": body.mode.value}
+        if body.mode.value != "auto":
+            await require_cpu_sensor(request)
 
         if body.mode.value == "manual":
             pct = body.pwm_pct if body.pwm_pct is not None else row.get("manual_pwm_pct")
@@ -201,9 +219,11 @@ async def restore_fan(fan_id: str, request: Request):
 
 
 @router.post("/sync")
-async def sync_channels_from_hardware(request: Request):
+async def sync_channels_from_hardware(request: Request, include_gpu: bool = False):
     """Create fan_channels for every PWM output found. Read-only for hardware:
-    it never changes a speed or mode. Existing channels are left untouched."""
+    it never changes a speed or mode. Existing channels are left untouched.
+    GPU fan controllers (amdgpu, ...) are skipped unless include_gpu=true:
+    their firmware already follows GPU temperature."""
     client = request.app.state.ctrl_client
     controllers = await client.call("hal.discover_controllers")
     now = _now()
@@ -211,7 +231,11 @@ async def sync_channels_from_hardware(request: Request):
 
     db = await get_db(request.app.state.settings.db_path)
     try:
+        skipped = []
         for ctrl in controllers:
+            if is_gpu(ctrl["name"]) and not include_gpu:
+                skipped.append(ctrl["name"])
+                continue
             caps = await client.call("hal.controller_capabilities", {"stable_id": ctrl["stable_id"]})
             if not caps.get("supports_pwm"):
                 continue
@@ -229,10 +253,10 @@ async def sync_channels_from_hardware(request: Request):
                         updated += 1
                         continue
                 rpm_attr = rpm_by_index.get(idx)
-                # Restore target must be a firmware-auto mode; if the chip is
-                # currently in manual/full-speed (0/1) assume SmartFan IV (5).
-                enable = p.get("current_enable")
-                original_enable = enable if enable in FIRMWARE_AUTO_MODES else 5
+                # Record the firmware's automatic mode as the restore target. If
+                # the output is currently manual/full-speed, use this driver's
+                # default automatic mode (5 on Nuvoton, 2 on ITE/most others).
+                original_enable = sanitize_restore(ctrl["name"], p.get("current_enable"))
                 await db.execute(
                     "INSERT INTO fan_channels (id, controller_id, pwm_attr, rpm_attr, name, "
                     "classification, has_rpm, original_enable, control_mode, created_at, "
@@ -246,4 +270,5 @@ async def sync_channels_from_hardware(request: Request):
     finally:
         await db.close()
 
-    return {"created": created, "updated": updated, "controllers": len(controllers)}
+    return {"created": created, "updated": updated, "controllers": len(controllers),
+            "skipped_gpu": skipped}
