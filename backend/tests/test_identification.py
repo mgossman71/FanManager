@@ -55,7 +55,7 @@ class TestIdentification:
         reading = await backend.read_pwm(nct.stable_id, "pwm3")
         assert reading.value_pct == 80.0
 
-    async def test_confirm_leaves_pwm(self, ident, backend):
+    async def test_confirm_restores_fan(self, ident, backend):
         controllers = await backend.discover_controllers()
         nct = [c for c in controllers if c.name == "nct6798"][0]
         session = await ident.start({
@@ -64,9 +64,12 @@ class TestIdentification:
             "test_pwm_pct": 60.0,
         })
         await ident.confirm({"session_id": session["session_id"]})
-        # PWM should remain at test value (not restored)
-        reading = await backend.read_pwm(nct.stable_id, "pwm3")
-        assert reading.value_pct == 60.0
+        # Confirm ends the test: the output goes back to its prior mode. (It used
+        # to stay pinned at the test value in manual mode while the DB still said
+        # "auto", silently parking the fan.)
+        mode = await backend.read_pwm_enable(nct.stable_id, "pwm3")
+        assert mode == 5
+        assert not ident.active_keys()
 
     async def test_cancel_restores(self, ident, backend):
         controllers = await backend.discover_controllers()

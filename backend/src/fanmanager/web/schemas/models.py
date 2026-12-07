@@ -1,7 +1,6 @@
 """Pydantic request/response schemas."""
 from __future__ import annotations
 
-from datetime import datetime
 from enum import Enum
 from typing import Optional
 
@@ -25,8 +24,8 @@ class ControlMode(str, Enum):
 
 class CurvePoint(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
-    temp: float
-    pwm_pct: float = Field(alias="pwm")
+    temp: float = Field(ge=0, le=125)
+    pwm_pct: float = Field(alias="pwm", ge=0, le=100)
 
 
 class FanCurveCreate(BaseModel):
@@ -71,18 +70,17 @@ class FanCurveOut(BaseModel):
 
 
 class FanChannelUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=64)
     classification: Optional[FanClassification] = None
     connected: Optional[bool] = None
-    fan_count: Optional[int] = None
+    fan_count: Optional[int] = Field(default=None, ge=0, le=32)
     uses_hub: Optional[bool] = None
-    hub_fan_count: Optional[int] = None
-    min_pwm_pct: Optional[float] = None
-    max_pwm_pct: Optional[float] = None
+    hub_fan_count: Optional[int] = Field(default=None, ge=0, le=32)
+    min_pwm_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    max_pwm_pct: Optional[float] = Field(default=None, ge=0, le=100)
     control_mode: Optional[ControlMode] = None
     curve_id: Optional[str] = None
     rpm_attr: Optional[str] = None
-    original_enable: Optional[int] = None
 
 
 class FanChannelOut(BaseModel):
@@ -103,20 +101,22 @@ class FanChannelOut(BaseModel):
     curve_id: Optional[str]
     current_pwm_pct: Optional[float]
     current_rpm: Optional[int]
+    manual_pwm_pct: Optional[float] = None
+    original_enable: Optional[int] = None
 
 
 class PwmSet(BaseModel):
-    value_pct: float
+    value_pct: float = Field(ge=0, le=100)
 
 
 class ModeSet(BaseModel):
     mode: ControlMode
+    pwm_pct: Optional[float] = Field(default=None, ge=0, le=100)   # manual set-point
+    curve_id: Optional[str] = None                                  # curve to use
 
 
 class IdentifyStart(BaseModel):
-    controller_id: str
-    pwm_attr: str
-    test_pwm_pct: float = 50.0
+    test_pwm_pct: float = Field(default=100.0, ge=0, le=100)
 
 
 class IdentifySweep(BaseModel):
@@ -126,12 +126,18 @@ class IdentifySweep(BaseModel):
 
 class IdentifyConfirm(BaseModel):
     session_id: str
-    name: str
-    classification: FanClassification
-    connected: bool
-    fan_count: int = 1
+    name: str = Field(max_length=64)
+    classification: FanClassification = FanClassification.user_confirmed
+    connected: bool = True
+    rpm_attr: Optional[str] = None          # which tach input responded (None = no feedback)
+    min_pwm_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    fan_count: int = Field(default=1, ge=0, le=32)
     uses_hub: bool = False
-    hub_fan_count: int = 0
+    hub_fan_count: int = Field(default=0, ge=0, le=32)
+
+
+class IdentifyCancel(BaseModel):
+    session_id: str
 
 
 class LoginRequest(BaseModel):

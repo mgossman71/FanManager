@@ -4,9 +4,10 @@ from __future__ import annotations
 import platform
 import socket
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 
-router = APIRouter(tags=["health"])
+router = APIRouter(tags=["health"])          # public: liveness probe only
+system_router = APIRouter(tags=["system"])   # authenticated
 
 
 @router.get("/api/v1/health")
@@ -14,7 +15,7 @@ async def health():
     return {"status": "ok"}
 
 
-@router.get("/api/v1/system/info")
+@system_router.get("/api/v1/system/info")
 async def system_info():
     return {
         "hostname": socket.gethostname(),

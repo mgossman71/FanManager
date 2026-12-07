@@ -7,6 +7,10 @@ Wants=fanmanager-web.service
 [Service]
 Type=simple
 ExecStart=/opt/fanmanager/venv/bin/python -m fanmanager.ctrl
+# Runs after ANY exit (clean stop, crash, SIGKILL): hands every channel left in
+# manual mode back to the BIOS/SmartFan so a dead daemon never parks a fan.
+ExecStopPost=/opt/fanmanager/venv/bin/python -m fanmanager.ctrl.restore
+TimeoutStopSec=15
 Restart=always
 RestartSec=5
 Environment=FANMANAGER_CTRL_SOCKET=/run/fanmanager/ctrl.sock

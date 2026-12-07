@@ -1,6 +1,5 @@
 """Tests for the simulation HAL backend with pve4 fixtures."""
 import pytest
-from fanmanager.hal.base import HardwareBackend
 from fanmanager.hal.simulation.backend import SimulationBackend
 from pathlib import Path
 

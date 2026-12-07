@@ -5,7 +5,6 @@ import abc
 import enum
 import hashlib
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Optional
 
 
@@ -176,6 +175,14 @@ class HardwareBackend(abc.ABC):
     @abc.abstractmethod
     async def read_all_temperatures(self, stable_id: str) -> list[TempReading]:
         ...
+
+    async def read_pwm_details(self, stable_id: str, attr: str) -> dict:
+        """BIOS/firmware configuration of a PWM output (read-only). Optional."""
+        return {}
+
+    async def read_board_info(self) -> dict:
+        """Motherboard identity from DMI (read-only). Optional."""
+        return {}
 
     # -----------------------------------------------------------------------
     # Helpers available to all backends

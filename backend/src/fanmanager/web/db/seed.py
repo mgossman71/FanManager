@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 import aiosqlite
 
 BUILTIN_CURVES = [
-    ("Silent", [{"temp": 30, "pwm": 20}, {"temp": 50, "pwm": 35}, {"temp": 70, "pwm": 50}, {"temp": 85, "pwm": 70}], 0.5, 3.0, 1.5),
-    ("Balanced", [{"temp": 30, "pwm": 25}, {"temp": 50, "pwm": 50}, {"temp": 70, "pwm": 70}, {"temp": 85, "pwm": 90}], 0.5, 5.0, 2.0),
-    ("Performance", [{"temp": 30, "pwm": 40}, {"temp": 50, "pwm": 60}, {"temp": 70, "pwm": 80}, {"temp": 85, "pwm": 100}], 0.5, 8.0, 3.0),
-    ("Max Cooling", [{"temp": 25, "pwm": 60}, {"temp": 40, "pwm": 80}, {"temp": 55, "pwm": 100}], 0.3, 15.0, 5.0),
+    ("Silent", [{"temp": 30, "pwm": 20}, {"temp": 50, "pwm": 35}, {"temp": 70, "pwm": 50}, {"temp": 85, "pwm": 70}], 2.0, 3.0, 1.5),
+    ("Balanced", [{"temp": 30, "pwm": 25}, {"temp": 50, "pwm": 50}, {"temp": 70, "pwm": 70}, {"temp": 85, "pwm": 90}], 2.0, 5.0, 2.0),
+    ("Performance", [{"temp": 30, "pwm": 40}, {"temp": 50, "pwm": 60}, {"temp": 70, "pwm": 80}, {"temp": 85, "pwm": 100}], 2.0, 8.0, 3.0),
+    ("Max Cooling", [{"temp": 25, "pwm": 60}, {"temp": 40, "pwm": 80}, {"temp": 55, "pwm": 100}], 1.0, 15.0, 5.0),
 ]
 
 BUILTIN_PROFILES = [
