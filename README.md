@@ -1,5 +1,10 @@
 # FanManager
 
+> 🚧 **Work in progress — not finished, not production-ready.**
+> Fan control has been verified on one board only (ASUS TUF Z390-PLUS, Nuvoton NCT6798D).
+> Other boards are tested in simulation only, and some (e.g. MSI NCT6687D) are monitoring-only.
+> Expect breaking changes. Use at your own risk; see [Status](#status).
+
 **Native fan & thermal control for Proxmox VE.**
 
 FanManager runs directly on a Proxmox VE 8/9 host — no Docker, no VM, no LXC —
@@ -264,10 +269,16 @@ and the full API surface) entirely in simulation mode — no hardware required.
 
 ## Status
 
-This is an early but functional release: hardware discovery, curves, profiles,
-the safety engine, the dashboard, and the CLI are working end-to-end (verified in
-simulation). The identification wizard and parts of the UI are still maturing —
-see [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/CHECKPOINT.md`](docs/CHECKPOINT.md).
+🚧 **Work in progress.** Not finished and not recommended for production hosts yet.
+
+- **Works, verified on hardware (one board):** discovery, manual/curve control, emergency
+  cooling, BIOS handback on stop/crash, login, header insights, Identify wizard,
+  one-step install/uninstall.
+- **Simulation only:** ITE (`it87`), other chips' BIOS handback.
+- **Monitoring only:** MSI NCT6687D boards with Linux's built-in driver.
+- **Not done:** curve editor UI, temperature-source picker, broader hardware validation.
+
+See [`docs/CHECKPOINT.md`](docs/CHECKPOINT.md) for details.
 
 ---
 
