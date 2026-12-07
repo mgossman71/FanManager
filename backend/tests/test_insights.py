@@ -102,3 +102,31 @@ class TestOnPve4Snapshot:
         before = [await h.hw(f"pwm{n}") for n in range(1, 7)]
         await h.http.get("/api/v1/hardware/insights")
         assert [await h.hw(f"pwm{n}") for n in range(1, 7)] == before
+
+
+class TestHubWithoutTach:
+    """pve4's CHA_FAN2: a SATA-powered hub with 2 fans that passes no tach."""
+
+    async def test_recording_hub_clears_empty_guess(self, h):
+        fid = (await h.fan("pwm3"))["id"]
+        assert by_attr((await h.http.get("/api/v1/hardware/insights")).json())["pwm3"]["presence"] == "probably_empty"
+        r = await h.http.patch(f"/api/v1/fans/{fid}", json={
+            "uses_hub": True, "hub_fan_count": 2, "rpm_attr": None, "connected": True})
+        assert r.status_code == 200, r.text
+        f = await h.fan("pwm3")
+        assert (f["rpm_attr"], f["has_rpm"], f["uses_hub"], f["hub_fan_count"], f["classification"]) == \
+            (None, False, True, 2, "controllable_no_rpm")
+        hs = by_attr((await h.http.get("/api/v1/hardware/insights")).json())
+        assert hs["pwm3"]["presence"] == "no_tach"
+        assert "hub with 2 fans" in hs["pwm3"]["evidence"][0]["text"]
+
+    async def test_hub_channel_is_still_controllable(self, h):
+        fid = (await h.fan("pwm3"))["id"]
+        await h.http.patch(f"/api/v1/fans/{fid}", json={"uses_hub": True, "hub_fan_count": 2, "rpm_attr": None})
+        await h.http.put(f"/api/v1/fans/{fid}/pwm", json={"value_pct": 50})
+        assert await h.hw("pwm3") == (127, 1)
+
+    async def test_bad_speed_input_rejected(self, h):
+        fid = (await h.fan("pwm3"))["id"]
+        r = await h.http.patch(f"/api/v1/fans/{fid}", json={"rpm_attr": "../../etc"})
+        assert r.status_code == 400

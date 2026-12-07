@@ -6,6 +6,7 @@ control daemon re-reads the DB and makes the hardware match.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -99,8 +100,19 @@ async def update_fan(fan_id: str, body: FanChannelUpdate, request: Request):
     db = await get_db(request.app.state.settings.db_path)
     try:
         row = await _fetch(db, fan_id)
-        # Only curve_id may be explicitly cleared with null.
-        data = {k: v for k, v in data.items() if v is not None or k == "curve_id"}
+        # Only curve_id and rpm_attr may be explicitly cleared with null.
+        data = {k: v for k, v in data.items() if v is not None or k in ("curve_id", "rpm_attr")}
+
+        if "rpm_attr" in data:
+            # null = no speed signal (e.g. a hub that doesn't pass the tach through)
+            if data["rpm_attr"] is not None and not re.fullmatch(r"fan\d+", data["rpm_attr"]):
+                raise HTTPException(400, "Speed input must be a fanN tach (or null for none)")
+            data["has_rpm"] = int(data["rpm_attr"] is not None)
+            if data["rpm_attr"] is None and "classification" not in data \
+                    and row["classification"] in ("unverified", "detected_rpm"):
+                data["classification"] = "controllable_no_rpm"
+        if data.get("uses_hub") is False:
+            data["hub_fan_count"] = 0
 
         lo = data.get("min_pwm_pct", row["min_pwm_pct"])
         hi = data.get("max_pwm_pct", row["max_pwm_pct"])

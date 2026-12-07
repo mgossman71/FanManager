@@ -35,6 +35,10 @@ export function InsightBadges({ insight }: { insight: Insight }) {
         <span className="px-2 py-0.5 rounded bg-warning/20 text-warning"
           title="The header is being driven but its tach reads 0 RPM.">No fan detected?</span>
       )}
+      {insight.presence === 'no_tach' && (
+        <span className="px-2 py-0.5 rounded bg-surface-2 text-gray-400"
+          title="You recorded this header as having no speed signal (e.g. a hub).">No speed signal</span>
+      )}
       {insight.presence === 'marked_empty' && (
         <span className="px-2 py-0.5 rounded bg-surface-2 text-gray-500">Marked empty</span>
       )}

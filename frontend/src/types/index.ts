@@ -112,7 +112,7 @@ export interface HeaderInsight {
   likely_role: 'cpu' | 'chassis' | 'pump' | 'chipset' | 'other' | 'unknown';
   role_name: string;
   confidence: 'confirmed' | 'high' | 'medium' | 'low' | 'none';
-  presence: 'detected' | 'probably_empty' | 'marked_empty' | 'unknown';
+  presence: 'detected' | 'probably_empty' | 'marked_empty' | 'no_tach' | 'unknown';
   suggested_name: string;
   duty_pct: number | null;
   tach: { attr: string; rpm: number | null };

@@ -139,7 +139,9 @@ function Dashboard({ token }: { token: string }) {
               onApply={() => act(api.applySuggestedNames)} />}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {effectiveFans.map(fan => (
-                <FanCard key={fan.id} fan={fan} curves={curves} insight={insightFor(fan)} onChanged={loadAll} onError={setError}
+                <FanCard key={fan.id} fan={fan} curves={curves} insight={insightFor(fan)}
+                  tachOptions={(live?.rpms ?? []).filter(r => r.controller_id === fan.controller_id).map(r => r.attr)}
+                  onChanged={loadAll} onError={setError}
                   onIdentify={setIdentifying}
                   locked={emergency ? 'Emergency cooling active — changes apply when it ends.'
                     : identKeys.has(`${fan.controller_id}/${fan.pwm_attr}`) ? 'Identification test running on this header.' : null} />

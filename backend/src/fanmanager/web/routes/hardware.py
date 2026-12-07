@@ -62,7 +62,18 @@ async def insights_with_channels(request: Request) -> dict:
                     "text": f"You confirmed this header with Identify as “{ch['name']}”"
                             + (f" (tach {ch['rpm_attr']})." if ch.get("rpm_attr") else " (no tach)."),
                 })
-            elif ch["classification"] == "disabled":
+            if ch["classification"] != "disabled" and (ch.get("uses_hub") or not ch.get("has_rpm")):
+                # The user told us what's there; a silent tach is expected, not "empty".
+                n = ch.get("hub_fan_count") or 0
+                what = f"a hub with {n} fan{'s' if n != 1 else ''}" if ch.get("uses_hub") else "a fan"
+                h["presence"] = "no_tach"
+                h["evidence"].insert(0, {
+                    "kind": "user", "supports": None,
+                    "text": f"You recorded {what} on this header with no speed signal, "
+                            "so 0 RPM is expected. FanManager can still set its speed, "
+                            "but cannot detect a stalled fan here.",
+                })
+            if ch["classification"] == "disabled":
                 h["presence"] = "marked_empty"
                 h["evidence"].insert(0, {"kind": "user", "supports": None,
                                          "text": "You marked this header as having nothing connected."})

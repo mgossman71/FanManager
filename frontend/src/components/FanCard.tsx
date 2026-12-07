@@ -8,6 +8,7 @@ interface Props {
   fan: FanChannel;
   curves: FanCurve[];
   insight?: HeaderInsight;
+  tachOptions: string[];
   locked: string | null;          // reason the card can't change things (emergency, identifying)
   onChanged: () => void;
   onIdentify: (fan: FanChannel) => void;
@@ -35,7 +36,7 @@ const CURVE_STATUS: Record<string, { label: string; cls: string }> = {
   over_temp: { label: 'over temperature — full speed', cls: 'text-danger' },
 };
 
-export default function FanCard({ fan, curves, insight, locked, onChanged, onIdentify, onError }: Props) {
+export default function FanCard({ fan, curves, insight, tachOptions, locked, onChanged, onIdentify, onError }: Props) {
   const [pwm, setPwm] = useState(fan.manual_pwm_pct ?? fan.current_pwm_pct ?? 50);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,6 +83,10 @@ export default function FanCard({ fan, curves, insight, locked, onChanged, onIde
           {fan.rpm_attr
             ? <span>{fan.current_rpm ?? '--'} RPM</span>
             : <span className="text-gray-400">No RPM feedback</span>}
+          {fan.uses_hub && (
+            <span className="text-xs bg-surface-2 px-1.5 py-0.5 rounded"
+              title="Fans on a hub share this header's speed setting">Hub ×{fan.hub_fan_count || '?'}</span>
+          )}
         </div>
         <span className="text-xs text-gray-400">
           {fan.current_pwm_pct != null ? `${fan.current_pwm_pct.toFixed(0)}%` : '--'}
@@ -151,7 +156,7 @@ export default function FanCard({ fan, curves, insight, locked, onChanged, onIde
         </button>
       </div>
 
-      {editing && <FanCardEdit fan={fan} onChanged={onChanged} onError={onError} />}
+      {editing && <FanCardEdit fan={fan} tachOptions={tachOptions} onChanged={onChanged} onError={onError} />}
     </div>
   );
 }
