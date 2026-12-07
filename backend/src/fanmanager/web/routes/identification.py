@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
 
 from fanmanager.web.db.database import get_db
-from fanmanager.web.routes.fans import _fetch
+from fanmanager.web.routes.fans import _fetch, require_controllable
 from fanmanager.web.schemas.models import (
     IdentifyCancel, IdentifyConfirm, IdentifyStart, IdentifySweep,
 )
@@ -26,6 +26,7 @@ async def identify_start(fan_id: str, body: IdentifyStart, request: Request):
         row = await _fetch(db, fan_id)
     finally:
         await db.close()
+    require_controllable(row)
     return await request.app.state.ctrl_client.call("fan.identify_start", {
         "controller_id": row["controller_id"],
         "pwm_attr": row["pwm_attr"],

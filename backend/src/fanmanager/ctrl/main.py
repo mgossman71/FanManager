@@ -160,7 +160,8 @@ class ControlDaemon:
         configs = await asyncio.to_thread(load_channel_configs, self.db_path, drivers)
         async with self._lock:
             self._channels = {c.id: c for c in configs}
-            curve_chs = [c for c in configs if c.control_mode == "curve" and c.curve]
+            curve_chs = [c for c in configs if c.control_mode == "curve" and c.curve
+                         and c.controller_id in drivers]
             self.curve_engine.set_channels(curve_chs)
             summary = {"auto": 0, "manual": 0, "curve": len(curve_chs), "deferred": False}
             if self.safety.emergency_active:
@@ -170,6 +171,11 @@ class ControlDaemon:
             keys = set()
             for c in configs:
                 keys.add(c.key)
+                if c.controller_id not in drivers:
+                    # Its chip is gone (driver swapped / module unloaded): nothing to drive.
+                    summary.setdefault("missing", 0)
+                    summary["missing"] += 1
+                    continue
                 if self.identification.is_active(c.key):
                     continue
                 try:
@@ -216,7 +222,7 @@ class ControlDaemon:
             logger.exception("Could not read channels for restore")
         by_key = {c.key: c for c in configs}
         keys = set(self._touched) | {c.key for c in configs if c.control_mode != "auto"}
-        for key in keys:
+        for key in [k for k in keys if k[0] in drivers or not drivers]:
             sid, attr = key
             candidates = self._touched.get(key) or (
                 by_key[key].restore_candidates() if key in by_key

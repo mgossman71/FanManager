@@ -48,7 +48,8 @@ async def run(backend: HardwareBackend, db_path: str, handback: bool = True) -> 
         if pwms or fans:
             report["controllers"].append({
                 "name": c.name, "stable_id": c.stable_id, "gpu": is_gpu(c.name),
-                "pwm_outputs": [p.attr for p in pwms],
+                "pwm_outputs": [p.attr for p in pwms if p.controllable],
+                "read_only_outputs": [p.attr for p in pwms if not p.controllable],
                 "spinning": [f.attr for f in fans
                              if ((r := await backend.read_rpm(c.stable_id, f.attr)) and r.value > 0)],
                 "auto_modes": sorted(auto_modes(c.name)),
@@ -58,7 +59,16 @@ async def run(backend: HardwareBackend, db_path: str, handback: bool = True) -> 
                 report["cpu_sensors"].append(f"{c.name}/{t.label} {t.mdeg / 1000:.0f}°C")
 
     boards = [c for c in report["controllers"] if not c["gpu"] and c["pwm_outputs"]]
-    if not boards:
+    read_only = [c for c in report["controllers"]
+                 if not c["gpu"] and c["read_only_outputs"] and not c["pwm_outputs"]]
+    if read_only:
+        names = ", ".join(c["name"] for c in read_only)
+        report["warnings"].append(
+            f"{names}: the loaded kernel driver exposes fan speeds read-only, so FanManager can "
+            "monitor these fans but not control them."
+            + (" MSI NCT6687D: install the nct6687d driver for control (README: Supported hardware)."
+               if any(c["name"].startswith(("nct6683", "nct6686", "nct6687")) for c in read_only) else ""))
+    elif not boards:
         report["warnings"].append("No motherboard fan controller with PWM outputs was found: "
                                   "FanManager can monitor but not control fans.")
     if not report["cpu_sensors"]:
@@ -108,7 +118,8 @@ async def _handback_test(backend: HardwareBackend, db_path: str, boards: list[di
 def _print_human(r: dict) -> None:
     for c in r["controllers"]:
         kind = "GPU (left to its own firmware)" if c["gpu"] else "fan controller"
-        print(f"  {c['name']:<10} {kind}: {len(c['pwm_outputs'])} PWM output(s), "
+        ro = f", {len(c['read_only_outputs'])} read-only" if c["read_only_outputs"] else ""
+        print(f"  {c['name']:<10} {kind}: {len(c['pwm_outputs'])} controllable PWM output(s){ro}, "
               f"{len(c['spinning'])} spinning fan(s), BIOS auto mode {c['auto_modes']}")
     print("  CPU temperature: " + (", ".join(r["cpu_sensors"][:3]) or "NOT FOUND"))
     h = r["handback"]

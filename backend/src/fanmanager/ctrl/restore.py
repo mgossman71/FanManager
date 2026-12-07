@@ -28,7 +28,10 @@ logger = logging.getLogger("fanmanager.restore")
 
 async def restore(backend: HardwareBackend, db_path: str, dry_run: bool = False) -> int:
     restored = 0
-    for ch in load_channel_configs(db_path, await driver_map(backend)):
+    drivers = await driver_map(backend)
+    for ch in load_channel_configs(db_path, drivers):
+        if ch.controller_id not in drivers:
+            continue   # chip not present: nothing to restore
         try:
             enable = await backend.read_pwm_enable(ch.controller_id, ch.pwm_attr)
             if is_auto(ch.driver, enable):

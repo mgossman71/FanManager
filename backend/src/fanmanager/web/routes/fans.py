@@ -60,6 +60,16 @@ async def _save(db, fan_id: str, fields: dict) -> None:
     await db.commit()
 
 
+READ_ONLY = ("This fan is read-only with the current kernel driver: FanManager can show its "
+             "speed but not set it. See README \"Supported hardware\" (e.g. MSI NCT6687D boards "
+             "need the nct6687d driver for control).")
+
+
+def require_controllable(row: dict) -> None:
+    if row.get("classification") == "monitor_only":
+        raise HTTPException(409, READ_ONLY)
+
+
 async def require_cpu_sensor(request: Request) -> None:
     """Refuse to take fans away from the BIOS when we couldn't watch the CPU.
     (Without this the sensor-loss safety would trip emergency 100% seconds
@@ -154,6 +164,7 @@ async def update_fan(fan_id: str, body: FanChannelUpdate, request: Request):
             if k in data:
                 data[k] = int(data[k])
         if data.get("control_mode") in ("manual", "curve"):
+            require_controllable({**row, **data})
             await require_cpu_sensor(request)
         return await _save_apply_return(request, db, fan_id, data)
     finally:
@@ -167,6 +178,7 @@ async def set_pwm(fan_id: str, body: PwmSet, request: Request):
     try:
         row = await _fetch(db, fan_id)
         _check_limits(row, body.value_pct)
+        require_controllable(row)
         await require_cpu_sensor(request)
         return await _save_apply_return(request, db, fan_id, {
             "manual_pwm_pct": body.value_pct, "control_mode": "manual",
@@ -182,6 +194,7 @@ async def set_mode(fan_id: str, body: ModeSet, request: Request):
         row = await _fetch(db, fan_id)
         fields: dict = {"control_mode": body.mode.value}
         if body.mode.value != "auto":
+            require_controllable(row)
             await require_cpu_sensor(request)
 
         if body.mode.value == "manual":
@@ -245,13 +258,22 @@ async def sync_channels_from_hardware(request: Request, include_gpu: bool = Fals
 
             for p in pwms:
                 idx = p["channel_index"]
+                controllable = p.get("controllable", True)
                 async with db.execute(
-                    "SELECT id FROM fan_channels WHERE controller_id=? AND pwm_attr=?",
+                    "SELECT id, classification FROM fan_channels WHERE controller_id=? AND pwm_attr=?",
                     (ctrl["stable_id"], p["attr"]),
                 ) as cur:
-                    if await cur.fetchone():
-                        updated += 1
-                        continue
+                    existing = await cur.fetchone()
+                if existing:
+                    updated += 1
+                    # The driver can change under us (e.g. nct6683 <-> nct6687d).
+                    if not controllable and existing["classification"] != "monitor_only":
+                        await db.execute("UPDATE fan_channels SET classification='monitor_only', "
+                                         "control_mode='auto', updated_at=? WHERE id=?", (now, existing["id"]))
+                    elif controllable and existing["classification"] == "monitor_only":
+                        await db.execute("UPDATE fan_channels SET classification='unverified', "
+                                         "updated_at=? WHERE id=?", (now, existing["id"]))
+                    continue
                 rpm_attr = rpm_by_index.get(idx)
                 # Record the firmware's automatic mode as the restore target. If
                 # the output is currently manual/full-speed, use this driver's
@@ -262,7 +284,8 @@ async def sync_channels_from_hardware(request: Request, include_gpu: bool = Fals
                     "classification, has_rpm, original_enable, control_mode, created_at, "
                     "updated_at, sort_order) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (str(uuid.uuid4()), ctrl["stable_id"], p["attr"], rpm_attr,
-                     p.get("label", ""), "unverified", int(rpm_attr is not None),
+                     p.get("label", ""), "unverified" if controllable else "monitor_only",
+                     int(rpm_attr is not None),
                      original_enable, "auto", now, now, idx),
                 )
                 created += 1

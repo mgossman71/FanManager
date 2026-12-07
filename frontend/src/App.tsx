@@ -145,7 +145,9 @@ function Dashboard({ token }: { token: string }) {
                   tachOptions={(live?.rpms ?? []).filter(r => r.controller_id === fan.controller_id).map(r => r.attr)}
                   onChanged={loadAll} onError={setError}
                   onIdentify={setIdentifying}
-                  locked={emergency ? 'Emergency cooling active — changes apply when it ends.'
+                  locked={fan.classification === 'monitor_only'
+                    ? 'Read-only with the current driver: speed is shown but cannot be set (see README › Supported hardware).'
+                    : emergency ? 'Emergency cooling active — changes apply when it ends.'
                     : identKeys.has(`${fan.controller_id}/${fan.pwm_attr}`) ? 'Identification test running on this header.' : null} />
               ))}
             </div>

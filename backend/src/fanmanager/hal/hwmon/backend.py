@@ -55,6 +55,16 @@ def _read_attr(path: Path) -> Optional[str]:
         return None
 
 
+def _controllable(path: Path, idx: int) -> bool:
+    """A PWM output we may drive: it has pwmN_enable and pwmN is writable.
+    Checked from the mode bits, not access(): as root access() says yes to
+    everything, but sysfs still refuses writes to attributes without a store."""
+    try:
+        return (path / f"pwm{idx}_enable").exists() and bool((path / f"pwm{idx}").stat().st_mode & 0o200)
+    except OSError:
+        return False
+
+
 class HwmonBackend(HardwareBackend):
     """Reads and writes hardware monitoring data via Linux sysfs hwmon."""
 
@@ -168,6 +178,7 @@ class HwmonBackend(HardwareBackend):
                 outputs.append(PwmOutputInfo(
                     attr=f"pwm{idx}", label=fan_label,
                     channel_index=idx, current_enable=enable,
+                    controllable=_controllable(path, idx),
                 ))
         return outputs
 

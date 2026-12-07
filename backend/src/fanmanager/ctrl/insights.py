@@ -216,6 +216,12 @@ async def collect_insights(backend) -> dict:
             h = analyze_header(p.channel_index, p.attr, firmware, reading.value_pct,
                                reading.enable_mode, rpm, profile)
             h["controller_id"] = ctrl.stable_id
+            h["controllable"] = p.controllable
+            if not p.controllable:
+                h["evidence"].insert(0, {
+                    "kind": "note", "supports": None,
+                    "text": f"The loaded {ctrl.name} driver exposes this header read-only: "
+                            "FanManager can show its speed but cannot set it."})
             headers.append(h)
         pwm_idx = {p.channel_index for p in pwms}
         tach_only = []

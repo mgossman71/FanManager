@@ -157,6 +157,8 @@ class SafetyEngine:
                 if is_gpu(ctrl.name):
                     continue
                 for p in await self._backend.list_pwm_outputs(ctrl.stable_id):
+                    if not p.controllable:
+                        continue   # read-only driver: nothing we can do
                     key = (ctrl.stable_id, p.attr)
                     try:
                         reading = await self._backend.read_pwm(ctrl.stable_id, p.attr)

@@ -74,6 +74,9 @@ class PwmOutputInfo:
     label: str          # e.g. "CHA_FAN2"
     channel_index: int
     current_enable: int # raw enable mode from sysfs
+    # False when the driver exposes the duty cycle read-only and/or has no
+    # pwmN_enable (e.g. in-kernel nct6683 on MSI boards): monitor, never drive.
+    controllable: bool = True
 
 
 @dataclass

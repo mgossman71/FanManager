@@ -47,14 +47,17 @@ class TestDriverModes:
         ("nct6798", {2, 3, 4, 5}, 5), ("nct6775", {2, 3, 4, 5}, 5), ("w83627ehf", {2, 3, 4, 5}, 5),
         ("it8688", {2}, 2), ("it8628", {2}, 2), ("f71882fg", {2, 3}, 2),
         ("thinkpad", {2}, 2), ("dell_smm", {2}, 2), ("amdgpu", {2}, 2), ("somethingnew", {2}, 2),
+        # MSI's NCT6687D: must NOT fall into the generic nct6* family (5 is EINVAL there)
+        ("nct6687", {2, 99}, 2), ("nct6686", {2, 99}, 2), ("nct6683", {2, 99}, 2),
     ])
     def test_auto_modes(self, driver, auto, default):
         assert dm.auto_modes(driver) == auto and dm.default_auto(driver) == default
 
     def test_candidates_prefer_recorded_valid_mode(self):
-        assert dm.restore_candidates("nct6798", 4) == [4, 5, 2]
+        assert dm.restore_candidates("nct6798", 4) == [4, 5, 2, 3]
         assert dm.restore_candidates("it8688", 5) == [2]      # 5 is invalid on ITE
         assert dm.restore_candidates("it8688", None) == [2]
+        assert dm.restore_candidates("nct6687", 5) == [2, 99]  # stale Nuvoton value ignored
 
     async def test_all_modes_rejected_leaves_fan_at_full_not_parked(self, caplog):
         class Stubborn:

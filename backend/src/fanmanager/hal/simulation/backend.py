@@ -13,7 +13,7 @@ import errno
 
 from fanmanager.hal.driver_modes import valid_enables
 from fanmanager.hal.details import read_board, read_pwm_firmware
-from fanmanager.hal.hwmon.backend import _classify_temp, _read_attr
+from fanmanager.hal.hwmon.backend import _classify_temp, _read_attr, _to_int
 
 
 def _read_name(path: Path) -> str:
@@ -92,6 +92,9 @@ class SimulationBackend(HardwareBackend):
                 outputs.append(PwmOutputInfo(
                     attr=f"pwm{idx}", label=fan_label,
                     channel_index=idx, current_enable=enable,
+                    # git doesn't keep read-only bits, so fixtures signal a
+                    # read-only driver by having no pwmN_enable file.
+                    controllable=(path / f"pwm{idx}_enable").exists(),
                 ))
         return outputs
 
@@ -118,7 +121,8 @@ class SimulationBackend(HardwareBackend):
         val = self._read_overlay_or_file(stable_id, path, f"{attr}_input")
         if val is None: return None
         label = _read_attr(path / f"{attr}_label") or attr
-        return RpmReading(attr=attr, value=int(val), label=label)
+        value = _to_int(val)
+        return RpmReading(attr=attr, value=value, label=label) if value is not None else None
 
     async def read_pwm(self, stable_id: str, attr: str) -> PwmReading:
         path = self._get_path(stable_id)
@@ -168,14 +172,19 @@ class SimulationBackend(HardwareBackend):
         return readings
 
     async def write_pwm(self, stable_id: str, attr: str, value_pct: float) -> None:
+        path = self._get_path(stable_id)
+        if path is not None and not (path / f"{attr}_enable").exists():
+            raise PermissionError(errno.EACCES, f"{attr}: read-only driver")
         caps = await self.controller_capabilities(stable_id)
         raw = self.pct_to_raw(value_pct, caps.pwm_min, caps.pwm_max)
         self._overlay.setdefault(stable_id, {})[attr] = raw
 
     async def write_pwm_enable(self, stable_id: str, attr: str, mode: int) -> None:
-        # Like the kernel: a mode this driver doesn't implement is EINVAL.
+        # Like the kernel: no pwmN_enable -> EACCES; unknown mode -> EINVAL.
         path = self._get_path(stable_id)
         driver = _read_name(path) if path else ""
+        if path is not None and not (path / f"{attr}_enable").exists():
+            raise PermissionError(errno.EACCES, f"{driver} {attr}_enable: read-only driver")
         if mode not in valid_enables(driver):
             raise OSError(errno.EINVAL, f"{driver} {attr}_enable: invalid mode {mode}")
         self._overlay.setdefault(stable_id, {})[f"{attr}_enable"] = mode

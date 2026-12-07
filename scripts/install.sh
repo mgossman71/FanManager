@@ -94,14 +94,40 @@ has_cpu_temp() {
 
 is_gpu_name() { [[ "$1" =~ ^(amdgpu|radeon|nouveau|nvidia|i915|xe) ]]; }
 
-board_pwm_chips() {   # names of non-GPU hwmon devices that have pwmN outputs
+board_pwm_chips() {   # non-GPU hwmon devices with CONTROLLABLE pwm outputs (have pwmN_enable)
+    local d n
+    for d in "$HWMON"/hwmon*; do
+        [ -e "$d/name" ] || continue
+        compgen -G "$d/pwm[0-9]_enable" >/dev/null || continue
+        n="$(cat "$d/name")"
+        is_gpu_name "$n" || echo "$n"
+    done
+}
+
+readonly_pwm_chips() {   # pwm outputs exposed read-only (no pwmN_enable), e.g. in-kernel nct6683
     local d n
     for d in "$HWMON"/hwmon*; do
         [ -e "$d/name" ] || continue
         compgen -G "$d/pwm[0-9]" >/dev/null || continue
+        compgen -G "$d/pwm[0-9]_enable" >/dev/null && continue
         n="$(cat "$d/name")"
         is_gpu_name "$n" || echo "$n"
     done
+}
+
+nct6687_help() {
+    info "Your board has a Nuvoton NCT6687D/NCT6686D (MSI boards; sensors-detect shows chip ID 0xd592)."
+    info "The kernel's own nct6683 driver can only READ its fans, so FanManager will monitor them."
+    info "For fan CONTROL, install the community nct6687d driver (third-party kernel module, built"
+    info "with DKMS; with Secure Boot on you must also enrol its signing key), then re-run this installer:"
+    info ""
+    info "  apt-get install -y git dkms build-essential proxmox-headers-\$(uname -r)   # Debian: linux-headers-\$(uname -r)"
+    info "  git clone https://github.com/Fred78290/nct6687d /usr/src/nct6687d-src"
+    info "  make -C /usr/src/nct6687d-src dkms/install"
+    info "  echo 'install nct6683 /bin/false' > /etc/modprobe.d/fanmanager-no-nct6683.conf"
+    info "  rmmod nct6683; modprobe nct6687"
+    info ""
+    info "Details: README > Supported hardware."
 }
 
 # ------------------------------------------------------------- 1. preflight
@@ -162,7 +188,7 @@ if [ -z "$(board_pwm_chips)" ]; then
     info "No fan controller is visible yet; looking for the right driver..."
     dmi_vendor="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
     dmi_product="$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)"
-    candidates=(nct6775 it87 f71882fg w83627ehf)
+    candidates=(nct6775 it87 f71882fg w83627ehf nct6683)
     [[ "$dmi_vendor" =~ Dell ]] && candidates=(dell-smm-hwmon "${candidates[@]}")
     for mod in "${candidates[@]}"; do
         if lsmod | grep -q "^${mod//-/_} "; then continue; fi
@@ -171,17 +197,29 @@ if [ -z "$(board_pwm_chips)" ]; then
         if [ -n "$(board_pwm_chips)" ]; then
             persist_module "$mod"; ok "loaded $mod (and added it to $MODULES_CONF)"; break
         fi
+        if [ "$mod" = nct6683 ] && [ -n "$(readonly_pwm_chips)" ]; then
+            # Read-only, but worth keeping for this boot: fan speeds show up in the
+            # dashboard. Not persisted, because it blocks the nct6687d driver.
+            ok "loaded nct6683 for monitoring (fan speeds read-only; not kept across reboots)"
+            continue
+        fi
         modprobe -r "$mod" 2>/dev/null || true     # didn't help: leave the system as it was
     done
 fi
 chips="$(board_pwm_chips | sort -u | tr '\n' ' ')"
 if [ -n "$chips" ]; then
     ok "fan controller: $chips"
-    if [[ "$chips" =~ (^| )nct6 ]]; then info "Nuvoton: the chip family verified on real hardware."
+    if [[ "$chips" =~ (^| )nct67 ]]; then info "Nuvoton NCT67xx: the chip family verified on real hardware."
     else info "Non-Nuvoton chip: supported, and the self-test below checks the BIOS handback on it."; fi
 else
     echo
-    if [ -e /dev/ipmi0 ] || [[ "${dmi_product:-}" =~ PowerEdge|ProLiant ]]; then
+    ro_chips="$(readonly_pwm_chips | sort -u | tr '\n' ' ')"
+    if [[ "$ro_chips" =~ nct668[367] ]]; then
+        nct6687_help
+    elif [ -n "$ro_chips" ]; then
+        info "Fan controller $ro_chips was found, but its driver exposes fan speeds read-only."
+        info "FanManager can monitor these fans but not control them."
+    elif [ -e /dev/ipmi0 ] || [[ "${dmi_product:-}" =~ PowerEdge|ProLiant ]]; then
         info "This looks like a server with a management controller (iDRAC / iLO / IPMI)."
         info "Its fans are controlled by the BMC, not by Linux, so FanManager cannot drive them."
     elif dmesg 2>/dev/null | grep -qiE 'resource conflicts with ACPI|ACPI region'; then
@@ -311,9 +349,14 @@ echo
 echo "  ${B}Dashboard:${N}  http://${ip:-$(hostname)}:$WEB_PORT"
 if [ -n "$NEW_PASSWORD" ]; then
     echo "  ${B}Login:${N}      admin / ${B}$NEW_PASSWORD${N}"
-    echo "              (shown only once -- change it any time with: sudo fanmanager-passwd)"
+    echo "              saved for later in /root/fanmanager-admin-password (root only)"
+    echo "              change it any time with: sudo fanmanager-passwd"
 else
-    echo "  ${B}Login:${N}      admin / (your existing password; reset with: sudo fanmanager-passwd)"
+    if [ -f /root/fanmanager-admin-password ]; then
+        echo "  ${B}Login:${N}      admin / see: sudo cat /root/fanmanager-admin-password"
+    else
+        echo "  ${B}Login:${N}      admin / (the password you set; reset with: sudo fanmanager-passwd)"
+    fi
 fi
 echo
 echo "  Next: sign in -> Scan Hardware -> check each fan card -> Identify... to confirm."

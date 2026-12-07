@@ -127,6 +127,7 @@ export interface HeaderInsight {
   evidence: InsightEvidence[];
   channel_id?: string;
   has_custom_name?: boolean;
+  controllable?: boolean;
 }
 
 export interface Insights {
