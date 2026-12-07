@@ -226,6 +226,9 @@ for svc in fancontrol thinkfan; do
         info "$svc is installed and would fight FanManager over the same fans."
         if ask "Stop and disable $svc?" y; then
             systemctl disable --now "$svc" >/dev/null 2>&1 && ok "disabled $svc"
+            # Remembered so uninstall.sh can re-enable it.
+            mkdir -p "$DATA_DIR"; grep -qx "$svc" "$DATA_DIR/disabled-services" 2>/dev/null \
+                || echo "$svc" >> "$DATA_DIR/disabled-services"
         else
             warn "$svc left running: the two will overwrite each other's fan speeds."
         fi
