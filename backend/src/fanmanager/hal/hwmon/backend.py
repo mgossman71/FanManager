@@ -59,7 +59,8 @@ class HwmonBackend(HardwareBackend):
     """Reads and writes hardware monitoring data via Linux sysfs hwmon."""
 
     def __init__(self, hwmon_base: Path | None = None, dmi_base: Path | None = None):
-        self._base = hwmon_base or HWMON_BASE
+        # FANMANAGER_HWMON_ROOT points at a fake sysfs tree; for installer tests only.
+        self._base = hwmon_base or Path(os.environ.get("FANMANAGER_HWMON_ROOT") or HWMON_BASE)
         self._dmi = dmi_base or DMI_BASE
         # stable_id -> hwmon dir. hwmonN numbering can change across reboots /
         # module reloads, so entries are re-validated and rescanned on a miss.

@@ -22,6 +22,8 @@ rm -f /etc/systemd/system/fanmanager-ctrl.service
 rm -f /etc/systemd/system/fanmanager-web.service
 systemctl daemon-reload
 
+rm -f /usr/local/sbin/fanmanager-passwd
+
 # Remove app, isolated venv, and prebuilt frontend.
 # Nothing was ever installed into the system Python, so there is nothing to pip-uninstall.
 rm -rf "$INSTALL_PREFIX"
@@ -40,6 +42,11 @@ fi
 # Remove user
 if id "$APP_NAME" &>/dev/null; then
     userdel "$APP_NAME" 2>/dev/null || true
+fi
+
+if [ -f /etc/modules-load.d/fanmanager.conf ]; then
+    echo "Sensor drivers the installer set to load at boot are listed in"
+    echo "/etc/modules-load.d/fanmanager.conf (left in place; delete it if you don't want them)."
 fi
 
 echo ""
